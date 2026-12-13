@@ -9,6 +9,7 @@
 [![Release](https://img.shields.io/github/v/release/tswawa/PanNest?label=release)](https://github.com/tswawa/PanNest/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/tswawa/PanNest/total?label=downloads)](https://github.com/tswawa/PanNest/releases)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-0078d4)](https://github.com/tswawa/PanNest/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **[下载 Windows 版](https://github.com/tswawa/PanNest/releases/latest)** · [使用说明](#使用说明) · [问题反馈](https://github.com/tswawa/PanNest/issues)
 
@@ -74,6 +75,10 @@ npm --prefix app run desktop
 ```
 
 打包：`npm --prefix app run package`，输出目录为 `release/`。
+
+## 许可证
+
+PanNest 采用 MIT 许可证。Copyright © 2026 tswawa.
 
 ## 交流与建议
 
