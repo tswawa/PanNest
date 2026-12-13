@@ -1,59 +1,95 @@
+<div align="center">
+
+<img src="app/public/pannest.png" alt="PanNest" width="128">
+
 # PanNest
 
-PanNest 是一个 Windows 网盘管理工具，支持百度网盘、夸克网盘、UC 网盘、迅雷云盘和中国移动云盘。
+多账号网盘管理工作台<br>
+百度网盘 · 夸克网盘 · UC 网盘 · 迅雷云盘 · 中国移动云盘
 
-比如一套商品图要同时发百度和夸克两个链接：把文件夹拖进来，勾选两个账号，打开「自动分享」和「自动合并」。上传完成后，去「分享仓库」点一次「复制全部」，就能把两条链接和提取码一起发给对方。
+[![最新版本](https://img.shields.io/github/v/release/tswawa/PanNest?label=release)](https://github.com/tswawa/PanNest/releases/latest)
+[![Release 累计下载量](https://img.shields.io/github/downloads/tswawa/PanNest/total?style=flat&logo=github&label=downloads)](https://github.com/tswawa/PanNest/releases)
+[![GitHub Stars](https://img.shields.io/github/stars/tswawa/PanNest?style=flat&logo=github)](https://github.com/tswawa/PanNest/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/tswawa/PanNest?style=flat&logo=github)](https://github.com/tswawa/PanNest/forks)
+[![GitHub Issues](https://img.shields.io/github/issues/tswawa/PanNest?style=flat&logo=github)](https://github.com/tswawa/PanNest/issues)
+[![Windows x64](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#下载安装)
 
-[下载 Windows x64 免安装版](https://github.com/tswawa/PanNest/releases/latest) · GitHub：[https://github.com/tswawa/PanNest](https://github.com/tswawa/PanNest)
+[功能介绍](#功能介绍) · [网盘支持](#网盘支持) · [下载安装](#下载安装) · [本地开发](#本地开发) · [交流与建议](#交流与建议)
 
-下载 `PanNest-版本号-win-x64.zip`，解压后双击 `PanNest.exe`。右上角的书本按钮可以随时打开这份说明。
+</div>
 
-![全部文件：浏览目录、上传文件和搜索](docs/screenshots/files.png)
+PanNest 支持同时登录多个网盘账号。同一批文件可以上传到不同网盘，也可以直接导入分享链接，批量转存到指定账号和目录。
 
-## 登录与切换账号
+上传或转存时勾选「自动分享」，生成的链接会直接存入「分享仓库」。同一份资料的百度、夸克、UC 链接可以放在一张卡片里，点「复制全部」就能一起复制链接和提取码。
 
-点左下角「账号管理」，再点「登录网盘」，选好平台后扫码登录。要加同一个平台的第二个账号，重复一次就行。
+**[下载 Windows x64 免安装版](https://github.com/tswawa/PanNest/releases/latest)**
 
-点击账号卡片就能切换网盘，左下角显示当前账号、已用空间和总容量。需要用网盘官网时，点卡片上的「网页版」。
+![分享仓库：按资料整理不同网盘的分享链接](docs/screenshots/library.png)
 
-![账号管理：同一平台可以登录多个账号](docs/screenshots/accounts.png)
+## 功能介绍
 
-## 批量上传
+### 多账号管理
 
-在「全部文件」里打开要放文件的目录，直接拖入文件或文件夹。要一次传到多个网盘，打开「传输任务 → 批量转存 → 本机文件」。
+同一个网盘可以登录多个账号，各自保留登录状态。点击账号卡片切换文件列表，点「网页版」打开对应账号的网盘官网。
 
-每个账号可以选不同的目录。比如百度放进「店铺素材」，夸克放进「发给客户」，只给夸克勾选「自动分享」。下次打开时，这些选择仍然保留。
+![账号管理：查看各账号的昵称和空间用量](docs/screenshots/accounts.png)
 
-## 链接转存
+### 文件管理
 
-点「转存链接」，粘贴分享内容，或导入 TXT、CSV 清单。也可以从「分享仓库」勾选几条链接，点「批量转存」。
+在「全部文件」里可以新建文件夹、重命名、移动、删除和分享文件。搜索框默认筛选当前目录。忘了文件存在哪个账号，切到「全盘」搜索，结果里会列出所属账号和文件路径。
 
-- **单网盘账号转存**：把百度分享存进另一个百度账号，文件直接在网盘里转存。
-- **跨网盘账号转存**：把 UC 分享存到百度、迅雷等其他网盘。PanNest 先把文件下载到程序目录下的 `tmp/pannest-relay`，再上传到选定的目录。最后一个目标用完文件就删除本地副本。
+![全部文件：浏览目录、上传文件和跨账号搜索](docs/screenshots/files.png)
 
-一批可以导入 200 条链接、选择 10 个目标账号。「跳过已转存」按链接、目标账号和目录判断。同一个链接换个目录，仍然可以再存一份。
+### 批量上传
 
-![跨网盘账号转存：给每个目标单独选目录和分享方式](docs/screenshots/transfer.png)
+进入「传输任务 → 批量转存 → 本机文件」，拖入文件或文件夹。每批最多上传 300 项，可以给每个账号分别设置保存目录、提取码和分享有效期。下次打开时沿用上次的设置。
 
-## 传输任务
+- **合并到一个批次文件夹**：将这批文件放进同一个文件夹，按文件夹分享，每个账号生成一条链接。
+- **自动合并**：把这批链接放进同一张分享卡片，网盘里的文件位置不变。
 
-按网盘、批次或状态筛选，能看到每份文件从哪里来、存到了哪里。一个批次里有几项失败，点「重试失败项」即可。文件已经上传、只差生成分享时，重试会接着生成链接。
+### 链接转存
 
-![传输任务：查看上传、转存和分享进度](docs/screenshots/tasks.png)
+可以直接粘贴分享链接和提取码，导入 TXT、CSV 清单，或在「分享仓库」勾选已有链接。每批最多 200 条链接、10 个目标账号。
 
-## 分享仓库
+- **单网盘账号转存**：同平台直接转存。例如把一个百度账号分享的文件存到另一个百度账号。
+- **跨网盘账号转存**：把分享文件下载到本机临时目录，再上传到其他网盘。最后一个目标上传结束后，自动删除临时文件。
 
-把一张卡片拖到另一张上，就能把同一份资料的不同网盘链接放在一起。点「复制全部」复制整张卡片；只要其中一条，就点那一行的复制按钮。卡片菜单里可以「全部拆分」。
+![跨网盘账号转存：按链接来源匹配目标账号](docs/screenshots/transfer.png)
 
-发给别人用「复制链接」或「导出 TXT」，每条链接下面一行是提取码。自己记账用「导出 CSV」，里面还有账号、文件路径和统计数据。
+上图选了 2 条百度链接和 2 条夸克链接。跨盘转存时，百度账号「晴岛二店」只接收 2 条夸克链接，UC、迅雷和移动各接收 4 条，共 **14 个任务**。
 
-百度、夸克和 UC 可以查看下载、转存、浏览次数。迅雷支持生成分享链接，中国移动云盘目前支持文件管理、上传和转存。
+### 传输任务
 
-![分享仓库：合并同一份资料的多条链接，查看各平台统计](docs/screenshots/library.png)
+可以按网盘、任务类型、状态和批次筛选，查看传输进度和保存目录。点击「重试失败项」只处理本批次失败的任务。文件已经上传、分享失败时，只重新生成链接。
 
-## 从源码运行
+![传输任务：查看来源网盘、目标账号和传输进度](docs/screenshots/tasks.png)
 
-在 Windows 上安装 Node.js 24，进入仓库根目录执行：
+### 分享管理与统计
+
+- **合并和拆分**：把一张卡片拖到另一张上即可合并。拆分时可以单独移出一条链接，也可以选择「全部拆分」。
+- **批量补链**：检测分享有效性，勾选失效的链接，重新分享对应的原文件。
+- **数据统计**：查看每条链接的下载、转存和浏览次数，按下载量或转存量排序。
+- **复制与导出**：复制和导出 TXT 只保留链接和提取码。导出 CSV 会一并保留账号、文件路径和统计数据。
+
+## 网盘支持
+
+| 网盘 | 文件管理 | 批量上传 | 链接转存 | 搜索范围 | 创建分享 | 分享统计 |
+| --- | :---: | :---: | :---: | :---: | :---: | :---: |
+| 百度网盘 | ✓ | ✓ | ✓ | 全盘 | ✓ | ✓ |
+| 夸克网盘 | ✓ | ✓ | ✓ | 全盘 | ✓ | ✓ |
+| UC 网盘 | ✓ | ✓ | ✓ | 全盘 | ✓ | ✓ |
+| 迅雷云盘 | ✓ | ✓ | ✓ | 全盘 | ✓ | 暂无 |
+| 中国移动云盘 | ✓ | ✓ | ✓ | 当前目录 | 暂无 | 暂无 |
+
+## 下载安装
+
+1. 打开 [Releases](https://github.com/tswawa/PanNest/releases/latest)，下载 `PanNest-版本号-win-x64.zip`。
+2. 解压到本地，双击 `PanNest.exe` 运行，免安装。
+3. 首次打开选择网盘，扫码登录。添加其他账号时，进入左下角「账号管理 → 登录网盘」。
+
+## 本地开发
+
+使用 Electron、Vue 3、TypeScript 和 SQLite。开发环境为 Windows x64、Node.js 24。
 
 ```sh
 npm --prefix app ci
@@ -61,8 +97,10 @@ npm --prefix app run build
 npm --prefix app run desktop
 ```
 
-执行 `npm --prefix app run package` 可以在 `release` 目录生成 Windows 免安装包。
+执行 `npm --prefix app run package` 打包，生成的免安装版在 `release` 目录。
 
-## 交流群
+## 交流与建议
 
-QQ 电子商务交流群：1125134674，互相交流学习。
+- GitHub 项目地址：[https://github.com/tswawa/PanNest](https://github.com/tswawa/PanNest)
+- 问题反馈：[GitHub Issues](https://github.com/tswawa/PanNest/issues)
+- QQ 电子商务交流群：**1125134674**，互相交流学习。

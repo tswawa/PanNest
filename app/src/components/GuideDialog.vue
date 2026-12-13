@@ -18,7 +18,9 @@ renderer.image = ({ href, text }) => {
   const src = images[`../../../${href}`]
   return `<button type="button" class="guide-image" title="放大图片"><img src="${src}" alt="${text}"></button>`
 }
-const html = marked.parse(readme, { renderer, async: false })
+// The desktop guide uses its own local title and navigation instead of GitHub badges.
+const body = readme.replace(/^<div align="center">[\s\S]*?<\/div>/, '')
+const html = marked.parse(body, { renderer, async: false })
 const article = ref<HTMLElement>()
 const sections = ref<HTMLElement[]>([])
 const current = ref(0)
@@ -26,7 +28,7 @@ const zoom = ref<HTMLDialogElement>()
 const preview = ref<HTMLImageElement>()
 
 onMounted(() => {
-  sections.value = Array.from(article.value!.querySelectorAll('h1, h2'))
+  sections.value = Array.from(article.value!.querySelectorAll('h1, h2, h3'))
 })
 
 function selectSection() {
@@ -52,7 +54,10 @@ function enlarge(event: MouseEvent) {
           :aria-current="index === current ? 'location' : undefined"
           @click="article?.scrollTo({ top: section.offsetTop - 22 })">{{ section.textContent }}</button>
       </nav>
-      <article ref="article" tabindex="0" @scroll="selectSection" @click="enlarge" v-html="html" />
+      <article ref="article" tabindex="0" @scroll="selectSection" @click="enlarge">
+        <h1><img src="/pannest.png" alt="" width="36" height="36">PanNest</h1>
+        <div v-html="html" />
+      </article>
       <dialog ref="zoom" aria-label="查看大图" @click="zoom?.close()">
         <img ref="preview" alt="" title="关闭大图">
       </dialog>
@@ -87,10 +92,16 @@ article {
   line-height: 1.8;
   overflow-wrap: anywhere;
 }
-article :deep(h1) { font-size: 23px; line-height: 1.3; }
+article h1 { display: flex; align-items: center; gap: 10px; font-size: 23px; line-height: 1.3; }
 article :deep(h2) { font-size: 18px; margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--border); }
-article :deep(p), article :deep(ul), article :deep(pre) { margin: 12px 0; }
-article :deep(ul) { list-style: disc; padding-left: 22px; }
+article :deep(h3) { font-size: 16px; margin-top: 20px; }
+article :deep(p), article :deep(ul), article :deep(ol), article :deep(pre) { margin: 12px 0; }
+article :deep(ul), article :deep(ol) { padding-left: 22px; }
+article :deep(ul) { list-style: disc; }
+article :deep(ol) { list-style: decimal; }
+article :deep(table) { display: block; overflow-x: auto; margin: 12px 0; border-collapse: collapse; white-space: nowrap; font-size: 13px; }
+article :deep(th), article :deep(td) { padding: 6px 10px; border: 1px solid var(--border); }
+article :deep(th) { background: var(--surface-subtle); font-weight: 600; }
 article :deep(li + li) { margin-top: 6px; }
 article :deep(a) { color: var(--primary-hover); text-underline-offset: 3px; }
 article :deep(pre) { padding: 12px; overflow-x: auto; }

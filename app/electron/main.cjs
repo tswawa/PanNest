@@ -1176,7 +1176,7 @@ async function createWindow(){
   ipcMain.on('panel:grant-drop',(event,values)=>{try{trusted(event);if(!Array.isArray(values)||values.length>300)throw new Error('Invalid drop');const allowed=values.filter(p=>typeof p==='string'&&path.isAbsolute(p)&&fs.existsSync(p));for(const p of allowed)fileGrants.add(path.resolve(p));event.returnValue=allowed;}catch{event.returnValue=[];}});
   const project = 'https://github.com/tswawa/PanNest';
   window.webContents.setWindowOpenHandler(({url})=>{
-    if(url===project || url===`${project}/releases/latest`){
+    if(url===project || url===`${project}/releases/latest` || url===`${project}/issues`){
       void shell.openExternal(url).catch(()=>log('unable to open project link'));
     }
     return {action:'deny'};

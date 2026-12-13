@@ -50,6 +50,10 @@
         "to": "README.md"
       },
       {
+        "from": "public/pannest.png",
+        "to": "app/public/pannest.png"
+      },
+      {
         "from": "../docs/screenshots",
         "to": "docs/screenshots",
         "filter": ["files.png", "accounts.png", "transfer.png", "tasks.png", "library.png"]

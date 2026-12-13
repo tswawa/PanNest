@@ -1826,10 +1826,10 @@ test('the local manual opens the project and download pages in the default brows
   const f = await fixture(t);
   await f.createWindow();
   const project = 'https://github.com/tswawa/PanNest';
-  for (const url of [project, project+'/releases/latest', project+'-other', 'https://example.org/']) {
+  for (const url of [project, project+'/releases/latest', project+'/issues', project+'-other', 'https://example.org/']) {
     assert.equal(f.calls.windows[0].openHandler({url}).action, 'deny');
   }
-  assert.deepEqual(f.calls.external, [project, project+'/releases/latest']);
+  assert.deepEqual(f.calls.external, [project, project+'/releases/latest', project+'/issues']);
 });
 
 test('startup keeps a saved valid selection and defaults to the first account when selection is absent', async t => {
