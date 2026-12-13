@@ -142,11 +142,11 @@ test('rejects HTTP, lookalike hosts, credentials, nonofficial routes and embedde
   assert.deepEqual(parseShareLinks(`${invalid.join('\n')}\n${QUARK}`), [link('quark', QUARK)]);
 });
 
-test('bounds output to 200 unique items while allowing a later duplicate to supply a code', () => {
+test('keeps all unique items while allowing a later duplicate to supply a code', () => {
   const urls = Array.from({ length: 205 }, (_, index) => `https://pan.baidu.com/s/Token${index}`);
   const output = parseShareLinks([...urls, `${urls[0]}?pwd=A1B2`].join('\n'));
-  assert.equal(output.length, 200);
-  assert.deepEqual(output, urls.slice(0, 200).map((url, index) => link('baidu', url, index === 0 ? 'a1b2' : '')));
+  assert.equal(output.length, urls.length);
+  assert.deepEqual(output, urls.map((url, index) => link('baidu', url, index === 0 ? 'a1b2' : '')));
 });
 
 test('returns clean deterministic records and rejects non-string input', () => {
@@ -200,12 +200,13 @@ test('imports mixed providers and separates unsupported share routes from invali
 
 test('Mobile personal-drive link variants share a stable case-sensitive identity and extraction code',()=>{
   const urls=['https://yun.139.com/shareweb/#/w/i/MobKey&Xz42','https://yun.139.com/w/#/share/MobKey?passwd=Xz42','https://caiyun.139.com/m/i?MobKey&pwd=Xz42','https://yun.139.com/m/i?MobKey'];
+  urls.push('https://yun.139.com/w/r?linkID=MobKey','https://caiyun.139.com/w/#/i?linkID=MobKey&pwd=Xz42');
   for(const url of urls){
     assert.equal(transferKey(url),'mobile:MobKey');
     assert.equal(parseShareLinks(url+'\nXz42')[0].code,'Xz42');
     assert.equal(formatShares([link('mobile',url,'Xz42')]),url+'\nXz42');
   }
-  assert.deepEqual(parseTransferImport({format:'text',text:urls.join('\n')}),imported([link('mobile',urls[0],'Xz42')],{duplicates:3}));
+  assert.deepEqual(parseTransferImport({format:'text',text:urls.join('\n')}),imported([link('mobile',urls[0],'Xz42')],{duplicates:5}));
   const csv='分享链接,提取码\n'+urls[0]+',Xz42\n'+urls[3]+',xz42\nhttps://caiyun.139.com/m/i?Other,0Aa4';
   const parsed=parseTransferImport({format:'csv',text:csv});
   assert.equal(parsed.links.length,2);assert.deepEqual(parsed.conflicts,[urls[0]]);
@@ -272,12 +273,12 @@ test('CSV counts invalid URL fields without extracting nested shares or exposing
   assert.throws(() => parseTransferImport({ format: 'csv', text: 'url,code\n"private secret,1234' }), { message: 'Invalid CSV format.' });
 });
 
-test('both formats count unique overflow while continuing to process late codes and rejected URLs', () => {
+test('both formats retain every unique link with late codes beyond the old cap', () => {
   const urls = Array.from({ length: 203 }, (_, i) => `https://pan.baidu.com/s/1Bulk${i}`);
   const text = [...urls, `${urls[202]}?pwd=1234`, `${urls[0]}?pwd=A1B2`, 'https://evil.example/s/x'].join('\n');
-  const expected = urls.slice(0, 200).map((url, i) => link('baidu', url, i === 0 ? 'a1b2' : ''));
+  const expected = urls.map((url, i) => link('baidu', url, i === 0 ? 'a1b2' : i === 202 ? '1234' : ''));
   for (const format of ['text', 'csv']) {
-    assert.deepEqual(parseTransferImport({ format, text }), imported(expected, { duplicates: 2, invalid: 1, overflow: 3 }));
+    assert.deepEqual(parseTransferImport({ format, text }), imported(expected, { duplicates: 2, invalid: 1 }));
   }
 });
 

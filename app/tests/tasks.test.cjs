@@ -659,6 +659,7 @@ test('preload exposes and forwards the new account and location contract alongsi
   const input = { shareId: 'share42', options };
   for (const [method, args] of [
     ['renameCard', ['card42', 'New title']], ['clearFinishedJobs', []], ['reshare', [input]],
+    ['stopJobs', [['a','b']]], ['clearFinishedJobs', [['b']]],
     ['loginAccount', ['baidu']], ['loginAccount', ['quark', 'account42']], ['openPlatform', ['account42', target]],
     ['openWebDrive', ['uc']], ['checkAccount', ['account42']], ['locateShare', ['share42']],
     ...wave6Methods.map(method => [method, [{ contract: method }]]),
@@ -685,6 +686,69 @@ test('renameCard returns and publishes the updated card without losing share his
   assert.throws(() => f.actions.renameCard(share.cardId, '  '));
   assert.throws(() => f.actions.renameCard('missing', 'Title'));
   assert.equal(f.store.listCards()[0].title, card.title);
+});
+
+test('large TXT imports, account selection and upload queues have no client count caps', async t => {
+  const f = await fixture(t);
+  f.store.updateAccount(f.account.id,{connection:'connected'});
+  const targets=Array.from({length:12},(_,i)=>{
+    const a=i?f.store.addAccount({provider:'quark',name:`demo ${i}`}):f.account;
+    if(i)f.store.updateAccount(a.id,{connection:'connected',remoteUserId:'demo-'+i});
+    return {accountId:a.id,target,options:{autoShare:false}};
+  });
+  const paths=Array.from({length:305},(_,i)=>localFile(f,`demo-${i}.txt`,'demo'));
+  const {jobs:uploads}=await f.actions.startMultiUpload({paths,targets:[targets[0]],asBatch:true});
+  assert.equal(uploads.length,305);
+  assert.equal((await f.actions.startMultiUpload({paths:[paths[0]],targets,asBatch:true})).jobs.length,12);
+  const source=localFile(f,'links.txt',Array.from({length:219},(_,i)=>`https://pan.quark.cn/s/Test${i}`).join('\n'));
+  const {links}=f.actions.parseTransferImport({format:'text',text:fs.readFileSync(source,'utf8')});
+  assert.equal(links.length,219);
+  assert.equal(f.actions.previewTransferBatch({links,targets}).total,219*12);
+  const {jobs}=await f.actions.startTransferBatch({links,targets:[targets[0]]});
+  assert.equal(jobs.length,219);
+  assert.equal(f.actions.stopJobs(jobs.map(j=>j.id)).stopped,219);
+  assert.equal(f.actions.clearFinishedJobs([...jobs,...uploads].map(j=>j.id)).removed,219);
+  assert.equal(f.store.listJobs().length,317);
+  assert.ok(f.store.listJobs().every(j=>j.status==='queued'));
+  assert.equal(f.store.getSetting(`transfer-input:${jobs.at(-1).id}`,null),null);
+  assert.equal(f.calls.native,0);
+});
+
+test('bulk stop cancels active and queued jobs together, never cancels a different selection',async t=>{
+  const f=await fixture(t),gate=deferred(),started=deferred();let interrupted=0;
+  f.host.getContext(f.account.id).webContents.reload=()=>{interrupted++;};
+  f.hooks.native=async()=>{started.resolve();await gate.promise;};
+  f.job({id:'started'});f.job({id:'waiting'});f.job({id:'done',status:'completed'});
+  const other=f.store.addAccount({provider:'baidu',name:'other'});
+  f.job({id:'out-of-scope',provider:'baidu',accountId:other.id});
+  const running=f.pump(f.account.id);await started.promise;
+  try{
+    assert.equal(f.actions.stopJobs(['started','waiting','waiting','done']).stopped,2);
+    assert.equal(f.actions.stopJobs(['started','waiting']).stopped,0);
+    assert.equal(interrupted,1);
+    assert.equal(f.store.getJob('waiting').status,'cancelled');
+    assert.equal(f.store.getJob('started').status,'cancelled');
+    assert.equal(f.store.getJob('out-of-scope').status,'queued');
+    assert.equal(f.store.getJob('done').status,'completed');
+    assert.equal(f.actions.clearFinishedJobs(['started','waiting','out-of-scope']).removed,2);
+  }finally{gate.resolve();await running;}
+  assert.equal(f.store.getJob('started'),null);assert.equal(f.calls.native,1);assert.equal(f.calls.share,0);
+  assert.equal(f.store.getSetting('upload-attempt:started',null),null);
+});
+
+test('clearing a cancelled share or transfer never restores a late checkpoint', async t=>{
+  for(const kind of ['transfer','share'])await t.test(kind,async t=>{
+    const f=await fixture(t),gate=deferred(),start=deferred();
+    f.job({kind,localPaths:[],...(kind==='share'?{remoteEntry:f.entry}:{})});
+    f.store.setSetting('transfer-input:job-42',{url:'https://pan.quark.cn/s/Test',code:''});
+    f.adapter.transferShare=async ({onSubmitting})=>{await onSubmitting();start.resolve();await gate.promise;return {entries:[f.entry]};};
+    f.adapter.createShare=async()=>{start.resolve();await gate.promise;return {remoteShareId:'demo',url:'https://pan.quark.cn/s/Test'};};
+    const pump=f.pump(f.account.id);await start.promise;
+    try{assert.equal(f.actions.stopJobs(['job-42']).stopped,1);assert.equal(f.actions.clearFinishedJobs(['job-42']).removed,1);}
+    finally{gate.resolve();await pump;}
+    assert.equal(f.store.getJob('job-42'),null);assert.equal(f.store.getSetting(`${kind}-attempt:job-42`,null),null);
+    assert.deepEqual(f.store.listCards(),[]);
+  });
 });
 
 test('clearFinishedJobs publishes an exact count and retains pending work and resource cards', async t => {
@@ -2283,7 +2347,7 @@ test('transfer rejects forged, foreign and unsafe URLs and invalid codes before 
     { ...valid, url: `${valid.url}?pwd=c3d4` }, null, 'https://pan.quark.cn/s/external42',
   ];
   for (const link of invalidLinks) await assert.rejects(f.actions.startTransfer({ accountId: f.account.id, target, links: [valid, link], options }));
-  for (const links of [[], Array(201).fill(valid), 'bad', null]) await assert.rejects(f.actions.startTransfer({ accountId: f.account.id, target, links, options }));
+  for (const links of [[], 'bad', null]) await assert.rejects(f.actions.startTransfer({ accountId: f.account.id, target, links, options }));
   await assert.rejects(f.actions.startTransfer({ accountId: 'missing', target, links: [valid] }), /账号不存在/);
   await assert.rejects(f.actions.startTransfer({ accountId: f.account.id, target: { id: 0, path: '/' }, links: [valid] }), /目标目录/);
   assert.equal(f.store.listJobs().length, 0);

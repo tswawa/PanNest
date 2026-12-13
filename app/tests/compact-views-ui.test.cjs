@@ -96,7 +96,7 @@ function mountFixture({ createApp, h, reactive }, LibraryView, JobsView) {
     }) : h(JobsView, {
       jobs: state.jobs, accounts: state.accounts, shareIds: state.shareIds, pending: state.pending,
       focusBatchId: state.focusBatchId, canTransfer: state.canTransfer,
-      ...handlers(['refresh', 'clear', 'retry', 'retryBatch', 'transfer', 'cancel', 'copy']),
+      ...handlers(['refresh', 'stopAll', 'clear', 'retry', 'retryBatch', 'transfer', 'cancel', 'copy']),
     });
     return h('div', { class: 'panel-app' }, [
       h('div', { class: 'top-bar' }, '隔离组件检查'),
@@ -807,19 +807,82 @@ test('job provider filter groups accounts and composes with category and status 
   await expect(page.locator('.job-row')).toHaveCount(3);
 });
 
-test('job provider and batch intersection survives empty results and guards global actions', async () => {
+test('job stop all immediately emits only visible active IDs including queued jobs across kinds', async () => {
+  await jobsView();
+  const stop = page.getByRole('button', { name: '全部停止', exact: true });
+  const statuses = page.getByRole('group', { name: '任务筛选' });
+  await expect(stop).toHaveAttribute('title', /当前筛选.*5.*排队/);
+  await stop.click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  assert.deepEqual(await calls('stopAll'), [{ name: 'stopAll', args: [[
+    'upload-known', 'upload-unknown', 'upload-queued', 'transfer-active', 'share-active',
+  ]] }]);
+  assert.deepEqual(await calls('cancel'), []);
+
+  await page.evaluate(() => {
+    for (const job of window.__compactUi.state.jobs) {
+      if (['upload-known', 'upload-queued', 'transfer-active'].includes(job.id)) job.batchId = 'mixed';
+    }
+  });
+  await page.getByRole('combobox', { name: '批次筛选' }).selectOption('mixed');
+  await page.getByRole('group', { name: '任务类别' }).getByRole('button', { name: '上传' }).click();
+  await statuses.getByRole('button', { name: '进行中' }).click();
+  await expect(stop).toHaveAttribute('title', /当前筛选.*2/);
+  await stop.click();
+  assert.deepEqual((await calls('stopAll')).at(-1).args, [['upload-known', 'upload-queued']]);
+  await page.getByRole('combobox', { name: '网盘筛选' }).selectOption('mobile');
+  await stop.click();
+  assert.deepEqual((await calls('stopAll')).at(-1).args, [['upload-queued']]);
+  await statuses.getByRole('button', { name: '已完成' }).click();
+  await expect(stop).toBeDisabled();
+});
+
+test('job clear confirms a frozen list of ended records, focuses cancel and respects Escape', async () => {
+  await jobsView();
+  const clear = page.getByRole('button', { name: '清除记录', exact: true });
+  const dialog = page.getByRole('dialog', { name: '清除记录' });
+  const confirm = dialog.getByRole('button', { name: '确认清除' });
+  await expect(clear).toHaveAttribute('title', /当前筛选.*5.*已结束/);
+  await clear.click();
+  await expect(dialog).toContainText('5 条');
+  await expect(dialog).toContainText('不会删除文件或分享');
+  await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(clear).toBeFocused();
+  assert.deepEqual(await calls('clear'), []);
+
+  await clear.click();
+  await page.evaluate(() => {
+    window.__compactUi.state.jobs.find(job => job.id === 'upload-known').status = 'completed';
+  });
+  await expect(dialog).toContainText('5 条');
+  assert.deepEqual(await calls('clear'), []);
+  await confirm.click();
+  await expect(dialog).toHaveCount(0);
+  assert.deepEqual(await calls('clear'), [{ name: 'clear', args: [[
+    'upload-failed', 'transfer-cancelled', 'share-completed', 'share-interrupted', 'share-unavailable',
+  ]] }]);
+  await expect(clear).toHaveAttribute('title', /当前筛选.*6/);
+});
+
+test('job provider and batch intersection scopes clear, survives empty results and guards batch retry', async () => {
   await showBatch();
   const provider = page.getByRole('combobox', { name: '网盘筛选' });
   const batch = page.getByRole('combobox', { name: '批次筛选' });
   const retry = page.getByRole('button', { name: '重试失败项' });
-  const clear = page.getByRole('button', { name: '清理已结束' });
+  const clear = page.getByRole('button', { name: '清除记录' });
   await provider.selectOption('quark');
   await expect(page.locator('.batch-summary')).toHaveText('已完成 1/1 · 失败 0 · 1 个账号');
   await expect(retry).toHaveCount(0);
-  await expect(clear).toBeDisabled();
+  await expect(clear).toHaveAttribute('title', /当前筛选.*1/);
+  await clear.click();
+  await page.getByRole('button', { name: '确认清除' }).click();
+  assert.deepEqual((await calls('clear')).at(-1).args, [['new-completed']]);
   await batch.selectOption('batch-old');
   await expect(batch).toHaveValue('batch-old');
   await expect(page.getByText('没有符合条件的任务')).toBeVisible();
+  await expect(clear).toBeDisabled();
   await expect(page.locator('.category-count')).toHaveText(['0', '0', '0', '0']);
   await batch.selectOption('batch-retry');
   await provider.selectOption('baidu');
@@ -832,7 +895,7 @@ test('job provider and batch intersection survives empty results and guards glob
   await expect(page.locator('.batch-summary')).toHaveText('已完成 0/1 · 失败 1 · 1 个账号');
   await expect(retry).toBeDisabled();
   await expect(retry).toHaveAttribute('title', /全部网盘/);
-  await expect(clear).toBeDisabled();
+  await expect(clear).toBeEnabled();
   await row('new-failed').getByRole('button', { name: '重试' }).click();
   assert.equal((await calls('retry')).at(-1).args[0].id, 'new-failed');
   assert.deepEqual(await calls('retryBatch'), []);
@@ -843,6 +906,35 @@ test('job provider and batch intersection survives empty results and guards glob
   await page.evaluate(() => { window.__compactUi.state.focusBatchId = 'batch-old'; });
   await expect(provider).toHaveValue('all');
   await expect(row('old-cancelled')).toBeVisible();
+});
+
+test('job clear respects category and status and releases a batch only when its last job disappears', async () => {
+  await showBatch();
+  const batch = page.getByRole('combobox', { name: '批次筛选' });
+  await page.evaluate(() => {
+    window.__compactUi.state.jobs.find(job => job.id === 'new-interrupted').kind = 'upload';
+  });
+  await page.getByRole('group', { name: '任务类别' }).getByRole('button', { name: '转存' }).click();
+  await page.getByRole('group', { name: '任务筛选' }).getByRole('button', { name: '异常' }).click();
+  await page.getByRole('button', { name: '清除记录' }).click();
+  await page.getByRole('button', { name: '确认清除' }).click();
+  assert.deepEqual((await calls('clear')).at(-1).args, [['new-failed']]);
+  await page.evaluate(() => {
+    const { state } = window.__compactUi;
+    state.jobs = state.jobs.filter(job => job.id !== 'new-failed');
+  });
+  await expect(batch).toHaveValue('batch-retry');
+  await expect(page.getByRole('button', { name: '清除记录' })).toBeDisabled();
+  await page.evaluate(() => {
+    const { state } = window.__compactUi;
+    state.jobs = state.jobs.filter(job => job.batchId !== 'batch-retry');
+  });
+  await expect(batch).toHaveValue('');
+  await page.evaluate(() => {
+    const { state, batchJobs } = window.__compactUi;
+    state.jobs.push(batchJobs.find(job => job.id === 'new-failed'));
+  });
+  await expect(batch).toHaveValue('');
 });
 
 test('job rows keep active stages and skips but omit repeated completion messages', async () => {
@@ -961,9 +1053,7 @@ test('job errors stay concise until expanded; actions emit exact jobs and existi
   await row('share-completed').getByRole('button', { name: '复制链接', exact: true }).click();
   assert.deepEqual((await calls('copy')).at(-1).args, [['merged-z']]);
   await expect(row('share-unavailable').getByRole('button', { name: '复制链接', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: '清理已结束', exact: true }).click();
   await page.getByRole('button', { name: '刷新任务', exact: true }).click();
-  assert.deepEqual((await calls('clear')).at(-1).args, []);
   assert.deepEqual((await calls('refresh')).at(-1).args, []);
   await expect(row('share-interrupted').locator('.error-summary')).toHaveText('应用重启前任务尚未完成，可点击重试继续核对');
 });
@@ -983,23 +1073,30 @@ test('only known upload percentages are shown; active share and unknown transfer
   assert.doesNotMatch(await page.locator('.jobs-page').innerText(), /剩余.*(?:秒|分钟)|MB\/s/);
 });
 
-test('job pending states and clearing guard remain intact', async () => {
+test('job pending states guard row actions, stop and clear independently', async () => {
   await jobsView();
+  const stop = page.getByRole('button', { name: '全部停止', exact: true });
+  const clear = page.getByRole('button', { name: '清除记录', exact: true });
   await setPending(['job:upload-known', 'job:upload-failed', 'copy', 'clear-jobs', 'state']);
   await expect(row('upload-known').getByRole('button', { name: '取消', exact: true })).toBeDisabled();
   await expect(row('upload-failed').getByRole('button', { name: '重试', exact: true })).toBeDisabled();
   await expect(row('share-completed').getByRole('button', { name: '复制链接', exact: true })).toBeDisabled();
-  await expect(page.getByRole('button', { name: '清理已结束', exact: true })).toBeDisabled();
+  await expect(clear).toBeDisabled();
+  await expect(stop).toBeEnabled();
   await expect(page.getByRole('button', { name: '刷新任务', exact: true })).toBeDisabled();
+  await setPending(['stop-jobs']);
+  await expect(stop).toBeDisabled();
+  await expect(clear).toBeEnabled();
   await setPending([]);
   await page.evaluate(() => { window.__compactUi.state.jobs = window.__compactUi.state.jobs.filter(job => ['queued', 'uploading', 'confirming', 'transferring', 'sharing'].includes(job.status)); });
-  await expect(page.getByRole('button', { name: '清理已结束', exact: true })).toBeDisabled();
+  await expect(clear).toBeDisabled();
+  await expect(stop).toBeEnabled();
 });
 
 async function assertNoHorizontalOverflow(selector) {
   const dimensions = await page.locator(selector).evaluate(element => {
     const boundary = element.getBoundingClientRect();
-    const overflowing = [...element.querySelectorAll('.view-header-actions > button, .account-filters, .account-filters > button, .batch-filter > *, .share-card, .share-record, .job-row, .job-actions, .job-error-detail, .secondary-actions')]
+    const overflowing = [...element.querySelectorAll('.view-header-actions > button, .account-filters, .account-filters > button, .jobs-page .count-pill, .job-category-tabs > button, .job-status-filters > button, .batch-filter > *, .share-card, .share-record, .job-row, .job-actions, .job-error-detail, .secondary-actions')]
       .filter(item => item.checkVisibility())
       .filter(item => { const rect = item.getBoundingClientRect(); return rect.left < boundary.left - 1 || rect.right > boundary.right + 1; })
       .map(item => item.className);
@@ -1068,6 +1165,10 @@ for (const width of [1320, 960]) {
   test(`${width}px: job rows and menus fit the real sidebar shell without horizontal overflow`, async () => {
     await page.setViewportSize({ width, height: 900 });
     await jobsView();
+    const header = page.locator('.jobs-page .view-header');
+    await expect(header.locator('.count-pill')).toHaveText('10');
+    await expect(header.getByRole('button', { name: '全部停止' })).toBeVisible();
+    await expect(header.getByRole('button', { name: '清除记录' })).toBeVisible();
     await assertNoHorizontalOverflow('.jobs-page');
     await row('upload-failed').locator('.job-error summary').click();
     await assertNoHorizontalOverflow('.jobs-page');
@@ -1082,6 +1183,10 @@ for (const width of [1320, 960]) {
     assert.ok((await first.locator('.job-target > span').boundingBox()).width > 20, 'Directory text has space');
     assert.ok((await page.locator('.jobs-filter-bar').boundingBox()).height <= 56, 'Filters fit on one line without batches');
     await showBatch();
+    await expect(header.locator('.count-pill')).toHaveText('3/14');
+    await expect(header.getByRole('button', { name: '批量转存' })).toBeVisible();
+    assert.ok((await header.boundingBox()).height <= 64, 'Count and all actions fit on one line');
+    assert.ok((await page.locator('.jobs-filter-bar').boundingBox()).height <= 96, 'Batch controls fit within two lines');
     await expect(page.getByRole('button', { name: '重试失败项' })).toBeVisible();
     await assertNoHorizontalOverflow('.jobs-page');
   });

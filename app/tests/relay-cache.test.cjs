@@ -71,6 +71,15 @@ test('startup cleans only reserved transient folders, keeping user files and unr
   fs.writeFileSync(path.join(root,'my-file.txt'),data);
   await cache.cleanStartup();assert.deepEqual(fs.readdirSync(root).sort(),['my-file.txt','pn-my-own']);
 });
+test('Mobile can read a regional EOS object only on the provider HTTPS origin',async()=>{
+  const url='https://files.eos-wuxi-3.cmecloud.cn/example.txt';
+  const session={fetch:async address=>{assert.equal(address,url);return new Response('text');}};
+  assert.equal(await (await fetchDriveFile({session,provider:'mobile',url})).text(),'text');
+  for(const bad of [url.replace('https:', 'http:'),url.replace('.cn/', '.cn.example.org/'),url.replace('eos-', 'other-')]){
+    await assert.rejects(fetchDriveFile({session,provider:'mobile',url:bad}),/HTTPS/);
+  }
+  await assert.rejects(fetchDriveFile({session,provider:'xunlei',url}),/HTTPS/);
+});
 test('download transport checks every redirect before sending and never logs signed URLs',async()=>{
   let count=0;
   const session={fetch:async(url,opts)=>{

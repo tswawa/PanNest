@@ -84,7 +84,6 @@ const issue = computed(() => {
   if (picking.value) return '正在选择本机文件…'
   if (error.value) return '请检查文件选择错误'
   if (!queue.size) return '请选择文件或文件夹'
-  if (queue.size > 300) return '每批最多上传 300 项'
   if (grouped.value) {
     const name = batchFolderName.value
     if (!name) return '请输入批次文件夹名称'

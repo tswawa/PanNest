@@ -59,14 +59,23 @@ const cross = computed(() => !local.value && linkMode.value === 'cross')
 const sourceChoices = reactive<Partial<Record<Provider, string>>>({})
 const localCount = computed(() => localEditor.value?.paths.length ?? 0)
 const tasksPerTarget = computed(() => localEditor.value?.batchFolderName && localCount.value ? 1 : localCount.value)
-const owners = computed(() => new Set((props.repositoryShares || props.initialShares)
-  .filter(share => URL.canParse(share.url)).map(share => `${share.accountId}:${linkKey(share.url)}`)))
+const owners = computed(() => {
+  const index = new Map<string, Set<string>>()
+  for (const { url, accountId } of props.repositoryShares || props.initialShares) {
+    if (!URL.canParse(url)) continue
+    const key = linkKey(url)
+    if (!index.has(key)) index.set(key, new Set())
+    index.get(key)!.add(accountId)
+  }
+  return index
+})
 const drafts = reactive(new Map<string, AccountChoices & { links: Draft; cross: Draft; local: Draft }>())
 const pickerId = ref('')
 const preferences = readTargetPreferences()
+const savedAccounts = new Map(preferences.accounts.map(entry => [entry.id, entry]))
+const accountsById = computed(() => new Map(props.accounts.map(account => [account.id, account])))
 const skipSaved = ref(preferences.skipSaved)
 const autoMerge = ref(preferences.autoMerge)
-const targetLimit = 10
 const privateOptions: ShareOptions = { autoShare: false, passwordMode: 'none', expireDays: 0 }
 
 function full(account: Account) {
@@ -80,13 +89,14 @@ watch(() => props.accounts.map(account => ({
   upload: supports(account, 'upload'), transfer: supports(account, 'transfer'), share: supports(account, 'share'),
 })), (accounts, previous) => {
   for (const [id, pair] of drafts) {
-    if (!accounts.some(({ account }) => account.id === id && account.provider === pair.provider)) drafts.delete(id)
+    if (accountsById.value.get(id)?.provider !== pair.provider) drafts.delete(id)
   }
   for (const { account, connected, upload, transfer, share } of accounts) {
     const { id, provider } = account
     if (!drafts.has(id)) {
       const current = id === props.account.id
-      const saved = previous ? undefined : preferences.accounts.find(entry => entry.id === id && entry.provider === provider)
+      const entry = previous ? undefined : savedAccounts.get(id)
+      const saved = entry?.provider === provider ? entry : undefined
       const initial = !previous && !preferences.accounts.length && current
       // A new non-root starting folder is intentional. A root on startup or the
       // same starting folder should not undo a destination chosen in the picker.
@@ -154,9 +164,15 @@ function unavailable(account: Account, matching: number, own: number) {
 const groups = computed(() => providers.map(provider => {
   const links = local.value ? [] : sources.value.links.filter(link => link.provider === provider)
   const matching = cross.value ? sources.value.links.length - links.length : links.length
+  const ownCounts = new Map<string, number>()
+  if (!cross.value && links.length && owners.value.size) {
+    for (const link of links) {
+      for (const id of owners.value.get(linkKey(link.url)) ?? []) ownCounts.set(id, (ownCounts.get(id) ?? 0) + 1)
+    }
+  }
   const rows = props.accounts.filter(account => account.provider === provider).map(account => {
     const draft = drafts.get(account.id)![local.value ? 'local' : cross.value ? 'cross' : 'links']
-    const own = cross.value ? 0 : links.filter(link => owners.value.has(`${account.id}:${linkKey(link.url)}`)).length
+    const own = ownCounts.get(account.id) ?? 0
     const { reason, hint } = unavailable(account, matching, own)
     return { account, draft, reason, hint, own, active: !reason && draft.checked }
   })
@@ -166,8 +182,7 @@ const groups = computed(() => providers.map(provider => {
 const cards = computed(() => groups.value.filter(group => group.rows.length))
 const eligible = computed(() => cards.value.flatMap(group => group.rows.filter(row => !row.reason)))
 const active = computed(() => eligible.value.filter(row => row.active))
-const atLimit = computed(() => active.value.length >= targetLimit)
-const allSelected = computed(() => atLimit.value || (!!eligible.value.length && eligible.value.length === active.value.length))
+const allSelected = computed(() => eligible.value.length > 0 && eligible.value.length === active.value.length)
 
 // Sources are read-only: a full account can still supply files. Let the planner
 // bind repository owners and sole connected accounts without a profile override.
@@ -177,9 +192,10 @@ const crossSources = computed(() => {
     (!active.value.length || active.value.some(row => row.account.provider !== provider))
   ).map(({ provider, links, rows }) => {
     const accounts = rows.map(row => row.account).filter(account => account.connection === 'connected')
+    const connected = new Set(accounts.map(account => account.id))
     const needsChoice = accounts.length > 1 && links.some(link => {
-      const key = linkKey(link.url)
-      return !accounts.some(account => owners.value.has(`${account.id}:${key}`))
+      const ids = owners.value.get(linkKey(link.url))
+      return !ids || ![...ids].some(id => connected.has(id))
     })
     const selected = accounts.find(account => account.id === sourceChoices[provider])
     return { provider, accounts, needsChoice, selected }
@@ -196,23 +212,15 @@ const sourceAccounts = computed<TransferBatchInput['sourceAccounts']>(previous =
 })
 
 function toggleAll() {
-  const clear = allSelected.value
-  let remaining = targetLimit - active.value.length
-  for (const { draft, active: checked } of eligible.value) {
-    if (clear) draft.checked = false
-    else if (!checked && remaining > 0) {
-      draft.checked = true
-      remaining--
-    }
-  }
+  const checked = !allSelected.value
+  for (const { draft } of eligible.value) draft.checked = checked
 }
 
 // Never leave a hidden selection behind a disabled checkbox, including on restore.
 watch(cards, cards => {
-  let selected = 0
   for (const { rows } of cards) {
     for (const { draft, reason } of rows) {
-      if (draft.checked && (reason || ++selected > targetLimit)) draft.checked = false
+      if (reason && draft.checked) draft.checked = false
     }
   }
 }, { immediate: true })
@@ -283,7 +291,7 @@ function chooseFolder(directory: Directory) {
 }
 
 async function loadCapabilities(draft: Draft) {
-  const account = props.accounts.find(account => account.id === draft.accountId)
+  const account = accountsById.value.get(draft.accountId)
   if (!supports(account, 'share') || draft.loading || draft.capabilities) return
   if (!draft.options.autoShare && !draft.saved?.autoShare) return
   draft.loading = true
@@ -366,7 +374,6 @@ const issue = computed(() => {
     if (unbound) return `请选择${providerNames[unbound.provider]}的来源账号`
     if (!active.value.length) return unmatchedHint.value || '请选择同一平台的目标账号'
   }
-  if (active.value.length > targetLimit) return `每批最多选择 ${targetLimit} 个账号`
   for (const { account, draft } of active.value) {
     if (!supports(account, 'share') && draft.options.autoShare) return `${account.name}：暂不支持分享`
     const message = shareIssue(draft)
@@ -479,7 +486,7 @@ function submit() {
         <section class="transfer-targets" :aria-label="local ? '上传目标' : '转存目标'">
           <div class="target-heading">
             <h3>{{ local ? '上传目标' : '转存目标' }}</h3>
-            <label class="check-label" title="全选可用目标，每批最多 10 个账号">
+            <label class="check-label" title="全选可用目标">
               <input type="checkbox" :disabled="blocked || !eligible.length" :checked="allSelected"
                 :indeterminate="!!active.length && !allSelected" @change="toggleAll">全选
             </label>
@@ -496,13 +503,12 @@ function submit() {
               <div v-for="{ account: item, draft, active: enabled, reason, hint, own } in group.rows" :key="item.id"
                 class="transfer-target" :class="{ enabled }" :data-account-id="item.id">
                 <label class="target-account" :title="hint || item.name">
-                  <input type="checkbox" :checked="enabled" :disabled="blocked || !!reason || (atLimit && !enabled)"
+                  <input type="checkbox" :checked="enabled" :disabled="blocked || !!reason"
                     :aria-label="`${local ? '上传' : '转存'}到 ${item.name}（${providerNames[item.provider]}）`"
                     :aria-description="hint || undefined" @change="draft.checked = ($event.target as HTMLInputElement).checked">
                   <span :class="['provider-pill', item.provider]">{{ providerNames[item.provider] }}</span>
                   <span class="account-name" :title="item.name">{{ item.name }}</span>
                   <span v-if="reason" class="target-reason" :class="{ full: full(item) }" :title="hint">{{ reason }}</span>
-                  <span v-else-if="atLimit && !enabled" class="target-reason">最多 10 个账号</span>
                   <span v-else-if="own" class="muted">跳过本人 {{ own }} 项</span>
                   <span v-if="enabled && local && tasksPerTarget" class="target-count">{{ tasksPerTarget }} 个任务</span>
                   <span v-else-if="enabled && preview" class="target-count">{{ counts.get(item.id) || 0 }} 项</span>

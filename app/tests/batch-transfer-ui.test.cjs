@@ -26,7 +26,7 @@ function fixture({ createApp, h, reactive }, TransferDialog) {
   if (params.has('web')) accounts.push(
     { id: 'uc-home', provider: 'uc', name: '山间的云', connection: 'connected', rootDirectory: { id: '0', path: '/', name: '/' }, features: { list: true, upload: true, transfer: true, share: true } },
     { id: 'uc-work', provider: 'uc', name: '工作资料与学习归档'.repeat(6), connection: 'connected', features: { list: true, upload: true, transfer: true, share: true } },
-    { id: 'mobile-home', provider: 'mobile', name: '移动备份', connection: 'connected', features: { list: true, upload: true, transfer: true, share: false } },
+    { id: 'mobile-home', provider: 'mobile', name: '移动备份', connection: 'connected', features: { list: true, upload: true, transfer: true, share: true } },
     { id: 'xunlei-home', provider: 'xunlei', name: '迅雷资料', connection: 'connected', features: { list: true, upload: false, transfer: true, share: true } },
   );
   if (params.has('uc-owner')) {
@@ -94,6 +94,7 @@ function fixture({ createApp, h, reactive }, TransferDialog) {
       if (state.mode === 'wait-settings') await new Promise(resolve => { window.releaseSettings = resolve; });
       if (state.mode === 'fail') throw new Error('设置失败');
       if (state.mode === 'changed-settings') return { passwordModes: ['none'], expireDays: [0] };
+      if (id === 'mobile-home') return { passwordModes: ['random'], expireDays: [0, 1, 7] };
       if (id.startsWith('uc-')) return { passwordModes: ['none'], expireDays: [0], source: 'UC fixture' };
       return { passwordModes: ['custom', 'random'], expireDays: [1, 7] };
     },
@@ -485,36 +486,49 @@ test('self, full, disconnected and mismatched targets explain the next step and 
   await expect(submit()).toBeDisabled();
 });
 
-test('select-all respects the ten-target limit on both tabs and keeps existing choices', async () => {
+test('select-all includes every eligible target across same, cross and local drafts', async () => {
   await page.evaluate(() => {
     const accounts = window.fixture.accounts;
     for (let i = 0; i < 11; i++) accounts.push({ ...accounts[1], id: `extra-${i}` });
   });
-  await paste(baidu);
-  await total(1);
-  await allTargets().click();
-  await total(10);
-  await expect(page.locator('.target-account input:checked')).toHaveCount(10);
-  await expect(checkbox('extra-10')).toBeDisabled();
-  await expect(target('extra-10')).toContainText('最多 10 个账号');
-  await allTargets().click();
-  await expect(page.locator('.target-account input:checked')).toHaveCount(0);
-  await expect(submit()).toBeDisabled();
+  const ids = ['a', 'b', ...Array.from({ length: 11 }, (_, i) => `extra-${i}`)];
+  const checked = page.locator('.target-account input:checked');
+  for (const url of [baidu, quark]) {
+    if (url === quark) await linkMode('跨网盘账号转存').check();
+    await paste(url);
+    await expect(page.locator('.parsed-url')).toHaveText(url);
+    await allTargets().click();
+    await total(13);
+    await expect(checked).toHaveCount(13);
+    await expect(checkbox('expired')).toBeDisabled();
+    await expect(checkbox('q')).toBeDisabled();
+    await checkbox('extra-10').uncheck();
+    await expect(allTargets()).toHaveJSProperty('indeterminate', true);
+    await checkbox('extra-10').check();
+    await expect(allTargets()).toBeChecked();
+    await total(13);
+    await submit().click();
+    assert.deepEqual((await state()).submitted.at(-1).targets.map(t => t.accountId), ids);
+    await allTargets().click();
+    await expect(checked).toHaveCount(0);
+    await expect(submit()).toBeDisabled();
+  }
   await tab('本机文件').click();
   await drag('.local-drop', ['图片.png']);
   await checkbox('q').check();
   await allTargets().click();
-  await total(10);
+  await total(14);
   await expect(checkbox('q')).toBeChecked();
   await submit().click();
   const { targets } = (await state()).uploads[0];
-  assert.equal(targets.length, 10);
-  assert.ok(targets.every(t => t.accountId !== 'expired' && !t.options.autoShare));
+  assert.deepEqual(targets.map(t => t.accountId), [...ids, 'q']);
+  assert.ok(targets.every(t => !t.options.autoShare));
   await close();
   await reopen();
-  await expect(page.locator('.target-account input:checked')).toHaveCount(0);
+  await expect(checked).toHaveCount(0);
   await tab('本机文件').click();
-  await expect(page.locator('.target-account input:checked')).toHaveCount(10);
+  await expect(checked).toHaveCount(14);
+  await expect(allTargets()).toBeChecked();
 });
 
 test('both tabs show equal provider rows without repeated headings, login or web actions', async () => {
@@ -541,13 +555,20 @@ test('both tabs show equal provider rows without repeated headings, login or web
   await expect(checkbox('xunlei-home')).toBeDisabled();
   await expect(target('xunlei-home')).toContainText('暂不支持上传');
   await checkbox('mobile-home').check();
-  await expect(target('mobile-home').getByLabel('自动分享')).toHaveCount(0);
+  const mobile=target('mobile-home');
+  await expect(mobile.getByLabel('自动分享')).not.toBeChecked();
+  await mobile.getByLabel('自动分享').check();
+  await expect(mobile.getByRole('group',{name:'提取码模式'}).getByRole('button')).toHaveText(['随机提取码']);
+  await expect(mobile.getByRole('group',{name:'分享有效期'}).getByRole('button')).toHaveText(['永久有效','1 天','7 天']);
+  await mobile.getByRole('button',{name:'1 天',exact:true}).click();
   await total(4);
   await submit().click();
   const data = await state();
   assert.deepEqual(data.uploads[0].targets.map(target => target.accountId), ['a', 'mobile-home']);
-  assert.ok(data.uploads[0].targets.every(target => target.options.autoShare === false));
-  assert.deepEqual(data.capabilities, []);
+  const [first, second]=data.uploads[0].targets;
+  assert.equal(first.options.autoShare,false);
+  assert.deepEqual([second.options.autoShare,second.options.passwordMode,second.options.expireDays],[true,'random',1]);
+  assert.deepEqual(data.capabilities, ['mobile-home']);
 });
 
 test('five equal target cards keep their directory controls stable and submit mixed mobile and Xunlei links to the selected accounts',async()=>{
@@ -841,7 +862,7 @@ test('UC imports retain case and require confirmation for conflicting extraction
   assert.equal((await state()).submitted[0].links[0].code, 'AB12');
 });
 
-test('file append, canonical duplicates, conflicting codes, selection, drop and combined limit', async () => {
+test('file append, canonical duplicates, conflicting codes and select-all across 200 links', async () => {
   await paste(`${baidu}?pwd=abcd`);
   await total(1);
   const files = page.locator('.transfer-sources input[type=file]');
@@ -873,12 +894,48 @@ test('file append, canonical duplicates, conflicting codes, selection, drop and 
   await expect(page.locator('.drop-choice')).toContainText('more.TXT');
   await expect(page.locator('.parsed-row')).toHaveCount(2);
   await page.getByRole('button', { name: '导入链接清单' }).click();
-  await expect(page.locator('.parsed-row')).toHaveCount(200);
+  await expect(page.locator('.parsed-row')).toHaveCount(203);
   assert.deepEqual((await state()).drops, []);
-  await expect(page.locator('.import-counts')).toContainText('超出上限 3');
-  await total(200);
+  await expect(page.locator('.source-heading > span')).toHaveText('203 条');
+  await expect(page.locator('.import-counts')).not.toContainText('超出上限');
+  await total(203);
   await page.getByLabel('全选链接').uncheck();
   await expect(submit()).toBeDisabled();
+  await page.getByLabel('全选链接').check();
+  await total(203);
+  await submit().click();
+  assert.equal((await state()).submitted[0].links.at(-1).url, `${baidu}more200`);
+});
+
+test('cross mode merges 301 TXT files and reads URLs beyond 8 MiB without losing late duplicates', async () => {
+  await linkMode('跨网盘账号转存').check();
+  await checkbox('a').check();
+  await page.locator('.transfer-sources input[type=file]').setInputFiles(Array.from({ length: 301 }, (_, i) => ({
+    name: `${i}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`${quark}${i}`),
+  })));
+  await expect(page.locator('.parsed-row')).toHaveCount(301, { timeout: 15000 });
+  await importTxt([' '.repeat(8 * 1024 * 1024), `${quark}300?pwd=xy12`, `${quark}301`]);
+  await expect(page.locator('.import-counts')).toContainText('重复 1', { timeout: 15000 });
+  await total(302);
+  await submit().click();
+  const [batch] = (await state()).submitted;
+  assert.equal(batch.mode, 'cross');
+  assert.equal(batch.links.length, 302);
+  assert.equal(batch.links[300].code, 'xy12');
+  assert.equal(batch.links[301].url, `${quark}301`);
+});
+
+test('local upload keeps 301 dropped TXT files and a picked folder, deduplicating Windows paths', async () => {
+  const names = Array.from({ length: 301 }, (_, i) => `item-${i}.txt`);
+  await drag('.transfer-sources', [...names, 'ITEM-300.TXT']);
+  await page.getByRole('button', { name: '按文件上传' }).click();
+  await total(301);
+  await page.getByRole('button', { name: '选择文件夹', exact: true }).click();
+  await total(302);
+  await submit().click();
+  const data = await state();
+  assert.deepEqual(data.parses, []);
+  assert.deepEqual(data.uploads[0].paths, [...names, '素材'].map(name => `C:/sandbox/${name}`));
 });
 
 test('mixed drag anywhere previews local mode, preserves the link draft and submits only the active tab', async () => {

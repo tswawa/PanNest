@@ -1,7 +1,5 @@
 import type { ParsedShareLink, TransferImport } from '../global'
 
-export const linkLimit = 200
-
 export function emptyImport(): TransferImport {
   return { links: [], duplicates: 0, invalid: 0, unsupported: 0, overflow: 0, conflicts: [] }
 }
@@ -16,7 +14,8 @@ export function linkKey(value: string) {
   if (['drive.uc.cn', 'pan.uc.cn'].includes(url.hostname)) return `uc:${token}`
   if (url.hostname === 'pan.xunlei.com') return `xunlei:${token}`
   if (['yun.139.com', 'caiyun.139.com'].includes(url.hostname)) {
-    const part = path === '/m/i' ? url.search.slice(1) : url.hash.replace(/^#\/(?:w\/i|share)\//, '')
+    const part = path === '/m/i' ? url.search.slice(1) : path === '/w/r' ? url.search.slice('?linkID='.length)
+      : url.hash.replace(/^#\/(?:(?:w\/i|share)\/|i\?linkID=)/, '')
     return `mobile:${part.split(/[?&/]/)[0]}`
   }
   if (!['pan.baidu.com', 'yun.baidu.com'].includes(url.hostname)) return `${url.origin}${path}${url.hash}`
@@ -27,7 +26,8 @@ export function withCode(link: ParsedShareLink, code: string): ParsedShareLink {
   const url = new URL(link.url)
   if (link.provider === 'mobile') {
     // Keep the bare short-link query intact. Codes are editable separately.
-    if (url.pathname === '/m/i') url.search = url.search.split('&')[0]!
+    if (url.pathname === '/m/i' || url.pathname === '/w/r') url.search = url.search.split('&')[0]!
+    else if (url.hash.startsWith('#/i?linkID=')) url.hash = url.hash.split('&')[0]!
     else url.hash = url.hash.split(/[?&]/)[0]!
     return { ...link, url: url.href, code }
   }
@@ -39,15 +39,14 @@ export function withCode(link: ParsedShareLink, code: string): ParsedShareLink {
   return { ...link, url: url.href, code }
 }
 
-export function mergeImports(first: TransferImport, next: TransferImport): TransferImport {
+export function createImportMerger() {
   const report = emptyImport()
   const links = new Map<string, ParsedShareLink>()
   const conflicts = new Set<string>()
-  for (const part of [first, next]) {
+  function add(part: TransferImport) {
     report.invalid += part.invalid
     report.unsupported += part.unsupported
     report.duplicates += part.duplicates
-    report.overflow += part.overflow
     for (const url of part.conflicts) conflicts.add(linkKey(url))
     for (const link of part.links) {
       const key = linkKey(link.url)
@@ -60,21 +59,29 @@ export function mergeImports(first: TransferImport, next: TransferImport): Trans
           : merged.code === link.code
         if (link.code && !sameCode) conflicts.add(key)
         links.set(key, !merged.name && link.name ? { ...merged, name: link.name } : merged)
-      } else if (links.size < linkLimit) {
-        links.set(key, link)
       } else {
-        report.overflow++
+        links.set(key, link)
       }
     }
   }
-  report.links = [...links.values()]
-  report.conflicts = [...links].filter(([key]) => conflicts.has(key)).map(([, link]) => link.url)
-  return report
+  function result(): TransferImport {
+    const urls: string[] = []
+    if (conflicts.size) {
+      for (const [key, link] of links) if (conflicts.has(key)) urls.push(link.url)
+    }
+    return { ...report, links: [...links.values()], conflicts: urls }
+  }
+  return { add, result }
+}
+
+export function mergeImports(...parts: TransferImport[]): TransferImport {
+  const merger = createImportMerger()
+  for (const part of parts) merger.add(part)
+  return merger.result()
 }
 
 export async function readTransferFile(file: File) {
   if (!/\.(txt|csv)$/i.test(file.name)) throw new Error('仅支持 TXT、CSV 文件')
-  if (file.size > 8 * 1024 * 1024) throw new Error('文件超过 8 MB，请分批导入')
   const buffer = await file.arrayBuffer()
   let text: string
   try {

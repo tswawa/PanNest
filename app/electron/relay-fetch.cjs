@@ -14,8 +14,9 @@ const cdns = {
 function official(provider, value, base) {
   let address;
   try { address = new URL(value, base); } catch {}
+  const mobileStorage = provider === 'mobile' && /(?:^|\.)eos-[a-z0-9-]+\.cmecloud\.cn$/.test(address?.hostname);
   if (!address || address.protocol !== 'https:' || address.port || address.username || address.password ||
-      !cdns[provider]?.some(suffix => address.hostname === suffix || address.hostname.endsWith('.' + suffix))) {
+      !(mobileStorage || cdns[provider]?.some(suffix => address.hostname === suffix || address.hostname.endsWith('.' + suffix)))) {
     throw new Error('来源网盘没有返回可信的 HTTPS 下载地址');
   }
   return address.href;

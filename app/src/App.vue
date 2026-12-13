@@ -1031,11 +1031,12 @@ async function checkShares(ids?: string[]) {
   if (!result.ok) return
   const s = result.value
   const bad = s.expired + s.revoked
+  const pending = s.unknown + s.errors.length
   notify(
-    bad
-      ? `检测 ${s.checked} 条：有效 ${s.active}，失效/过期 ${bad}`
+    bad || pending
+      ? `有效 ${s.active} 条，失效/过期 ${bad} 条${pending ? `，待确认 ${pending} 条` : ''}`
       : `检测 ${s.checked} 条：全部有效`,
-    bad ? 'error' : 'success',
+    bad || pending ? 'error' : 'success',
   )
 }
 
@@ -1272,9 +1273,18 @@ async function submitRemoval() {
   notify(item.kind === 'account' ? '已退出账号' : '记录已删除')
 }
 
-async function clearFinishedJobs() {
+async function stopJobs(ids: string[]) {
+  const result = await run('stop-jobs', async api => {
+    const response = await api.stopJobs([...ids])
+    await pullState(api)
+    return response
+  })
+  if (result.ok) notify(`已停止 ${result.value.stopped} 个任务`)
+}
+
+async function clearFinishedJobs(ids: string[]) {
   const result = await run('clear-jobs', async api => {
-    const response = await api.clearFinishedJobs()
+    const response = await api.clearFinishedJobs([...ids])
     await pullState(api)
     return response
   })
@@ -1502,6 +1512,7 @@ onBeforeUnmount(() => {
           :share-ids="availableShareIds"
           :pending="pending"
           @refresh="refreshState"
+          @stop-all="stopJobs"
           @clear="clearFinishedJobs"
           @retry="jobAction($event, 'retry')"
           @cancel="jobAction($event, 'cancel')"

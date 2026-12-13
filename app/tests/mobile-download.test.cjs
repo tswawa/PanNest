@@ -85,7 +85,18 @@ test('protected external share uses V6 folder paths, then obtains one fresh V3 a
   assert.deepEqual(f.calls.map(c => c.url), [GENERAL, LIST, LIST, DOWNLOAD, DOWNLOAD]);
   assert.doesNotMatch(JSON.stringify(f.projected), /PAGE_ONLY|UNRELATED|aB1Z/);
   assert.doesNotMatch(JSON.stringify([nodes, f.scripts]), /PAGE_ONLY|SYNTHETIC|UNRELATED/);
-  assert.equal(f.adapter.features.share, false);
+  assert.equal(f.adapter.features.share, true);
+});
+
+test('a saved Mobile share can relay only the exact original file', async () => {
+  const f = fixture();
+  const ownedEntry = { id: 'f1', name: '1.bin', path: '/1.bin', size: 3, isDirectory: false,
+    provider: 'mobile', parentId: '/', accountId: 'web-mobile' };
+  const ownedShare = { provider: 'mobile', accountId: 'web-mobile', remoteId: 'f1', url: LINK, code: '', status: 'active' };
+  const [node] = await f.resolve({ownedEntry,ownedShare});
+  assert.equal(node.id,'f1');
+  await assert.rejects(f.resolve({ownedEntry:{...ownedEntry,size:2},ownedShare}),{code:'MOBILE_SHARE_MISMATCH'});
+  assert.equal(f.fetches.length,0);
 });
 
 test('open links page through all 200-row windows, retaining empty subfolders', async () => {

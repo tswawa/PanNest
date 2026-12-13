@@ -450,11 +450,27 @@ async function createStore({ dbPath, locateFile } = {}) {
     }));
   }
 
-  function clearFinishedJobs() {
+  function selectedJobs(ids) {
+    if (!Array.isArray(ids)) throw new TypeError('请选择任务');
+    return JSON.stringify([...new Set(ids.map(id => text(id, 'Job id')))]);
+  }
+
+  function stopJobs(ids) {
+    const selected = selectedJobs(ids);
+    return mutate(() => query(`UPDATE jobs SET status='cancelled', updated_at=?, stage_message=CASE
+        WHEN status IN ('uploading','confirming','sharing') THEN '已停止后续处理，已提交的操作请在网盘核对'
+        ELSE '已停止' END
+      WHERE status IN ${ACTIVE_JOB_STATUSES_SQL} AND id IN (SELECT value FROM json_each(?))
+      RETURNING id`, [new Date().toISOString(), selected]).map(row => row.id));
+  }
+
+  function clearFinishedJobs(ids) {
+    const params = ids === undefined ? [] : [selectedJobs(ids)];
     return mutate(() => {
-      const finished = "status IN ('completed', 'cancelled', 'failed')";
-      deleteJobSettings(finished);
-      db.run(`DELETE FROM jobs WHERE ${finished}`);
+      const finished = ids === undefined ? "status IN ('completed', 'cancelled', 'failed')"
+        : `status NOT IN ${ACTIVE_JOB_STATUSES_SQL} AND id IN (SELECT value FROM json_each(?))`;
+      deleteJobSettings(finished, params);
+      db.run(`DELETE FROM jobs WHERE ${finished}`, params);
       const removed = db.getRowsModified();
       cleanOrphans();
       return { removed };
@@ -586,7 +602,9 @@ async function createStore({ dbPath, locateFile } = {}) {
     if (!records.length) return 0;
     return mutate(() => {
       let changed = 0;
-      const statement = db.prepare('UPDATE shares SET stats_json = ? WHERE account_id = ? AND remote_share_id = ?');
+      // The same link may return only a subset of its counters on a later sync.
+      const statement = db.prepare(`UPDATE shares SET stats_json = json_patch(COALESCE(stats_json, '{}'), ?)
+        WHERE account_id = ? AND remote_share_id = ?`);
       try {
         for (const record of records) {
           const metrics = {};
@@ -876,7 +894,7 @@ async function createStore({ dbPath, locateFile } = {}) {
 
   return {
     listAccounts, addAccount, updateAccount, removeAccount,
-    listJobs, saveJob, saveJobs, getJob, nextQueuedJob, listTransferHistory, clearFinishedJobs,
+    listJobs, saveJob, saveJobs, getJob, nextQueuedJob, listTransferHistory, stopJobs, clearFinishedJobs,
     listCards, createCard, saveShare, getShare, getShares, updateShareStatus, shareStatsTargets, saveShareStats, renameCard, mergeCards, mergeShares, splitCard, removeCard,
     getSetting, setSetting, close,
   };

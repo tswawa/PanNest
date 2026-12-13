@@ -14,6 +14,7 @@ const GENERAL = '/IOutLink/getOutLinkGeneral';
 const SOURCES = '/IOutLink/getOutLinkInfoV6';
 const SAVE = '/IBatchOprTask/createOuterLinkBatchOprTask';
 const POLL = '/IBatchOprTask/queryBatchOprTaskDetail';
+const HISTORY = '/orchestration/personalCloud-rebuild/outlink/v1.0/getOutLinkList';
 const ACCOUNT = { id: 'web-mobile', provider: 'mobile', remoteUserId: 'real-domain-id' };
 const ROOT = { id: '/', path: '/', name: '/' };
 const TARGET = { id: 'folder-2', path: '/目标', name: '目标' };
@@ -45,14 +46,15 @@ function fixture(handler = () => { throw new Error('Unexpected website request')
   const modules = {
     '4360': { a: store },
     '1690': { b: body => request('/user/getUser', body) },
-    '3f52': { h: body => request('/user/disk/quota/detail', body) },
+    '3f52': { h: body => request('/user/disk/quota/detail', body),
+      a: body => request('/IOutLink/getOutLink', body), b: body => request('/fileSearch', body) },
     '2bdd': { c: () => options.service || SERVICE },
     '1891': { e: () => options.shared || SHARED },
     '4279': { a: requestOptions => {
       assert.equal(requestOptions.method, 'POST');
       assert.equal(requestOptions.timeout, 15000);
-      const path = new URL(requestOptions.url).pathname.replace(/^\/(?:hcy|yun-share\/richlifeApp\/devapp)/, '');
-      assert.deepEqual({ ...requestOptions.headers }, [SAVE, POLL].includes(path) ? { caller: 'web' } : {});
+      const path = new URL(requestOptions.url, HOME).pathname.replace(/^\/(?:hcy|yun-share\/richlifeApp\/devapp)/, '');
+      assert.deepEqual({ ...requestOptions.headers }, [SAVE, POLL, HISTORY].includes(path) ? { caller: 'web' } : {});
       return request(path, requestOptions.data, requestOptions.url);
     } },
   };
@@ -131,8 +133,8 @@ async function fastTimers(t, run) {
 }
 
 test('exports feature flags before page creation and keeps share capabilities honest', () => {
-  assert.deepEqual(FEATURES, { list: true, search: false, createFolder: true, rename: true, move: true,
-    remove: true, upload: true, share: false, transfer: true, shareStats: false });
+  assert.deepEqual(FEATURES, { list: true, search: true, createFolder: true, rename: true, move: true,
+    remove: true, upload: true, share: true, transfer: true, shareStats: true });
   assert.ok(Object.isFrozen(FEATURES));
   const { adapter, scripts } = fixture();
   assert.equal(adapter.features, FEATURES);
@@ -140,8 +142,8 @@ test('exports feature flags before page creation and keeps share capabilities ho
   assert.equal(adapter.homeUrl, HOME);
   assert.equal(adapter.directoryUrl(ROOT), HOME);
   assert.equal(adapter.directoryUrl(TARGET), 'https://yun.139.com/w/#/main/folder-2');
-  assert.deepEqual(adapter.capabilities.passwordModes, []);
-  assert.deepEqual(adapter.capabilities.expireDays, []);
+  assert.deepEqual(adapter.capabilities.passwordModes, ['random']);
+  assert.deepEqual(adapter.capabilities.expireDays, [0, 1, 7]);
   assert.equal(adapter.evidence.website, BUNDLE);
   assert.match(adapter.evidence.protocol, /b3061d87.*drivers\/139\/util.go$/);
   assert.equal(scripts.length, 0);
@@ -751,11 +753,91 @@ test('task success alone cannot confirm missing, unrelated, wrong-size, duplicat
   });
 });
 
-test('unsupported operations are explicit and locate uses the verified official folder route', async () => {
-  const f = fixture();
-  for (const method of ['search', 'selection', 'createShare', 'checkShare', 'shareStats']) {
-    await assert.rejects(f.adapter[method]({}), throwsCode('MOBILE_UNSUPPORTED'));
+test('personal full search uses root conditions, real parents, and keeps file and folder IDs distinct',async()=>{
+  const f=fixture(({path,body})=>{
+    if(path==='/fileSearch'){
+      assert.deepEqual(body,{conditions:'search_name:"测试" and path:"/"',showInfo:{startNum:1,stopNum:100,sortInfos:[]}});
+      return success({total:3,rows:[{contID:'file',contSize:'3',contName:'测试.txt',parentCatalogID:'child',ownerAccount:'not-public'},
+        {catalogID:'test-folder',catalogName:'测试',parentCatalogID:'child'}, {catalogID:'/sbox',parentCatalogID:'/'}]});
+    }
+    assert.equal(path,'/file/get');assert.equal(body.fileId,'child');return success(rawFile('child','子目录','/','folder'));
+  });
+  const result=await f.adapter.search(' 测试 ');
+  assert.equal(result.complete,true);assert.deepEqual(result.entries.map(e=>[e.id,e.path,e.size,e.parentId]),
+    [['file','/子目录/测试.txt',3,'child'],['test-folder','/子目录/测试',0,'child']]);
+  assert.equal(f.calls.length,2);assert.doesNotMatch(JSON.stringify(f.returned),/not-public/);f.assertNoSecrets();
+});
+
+test('the Mobile search root alias is not sent to file/get as a folder id',async()=>{
+  const f=fixture(()=>success({total:1,rows:[{catalogID:'folder',catalogName:'demo',parentCatalogID:'root'}]}));
+  const result=await f.adapter.search('demo');
+  assert.equal(result.entries[0].path,'/demo');assert.equal(result.entries[0].parentId,'/');
+  assert.equal(f.calls.length,1);
+});
+
+test('search pages are 1-based and never use text outside filename conditions',async()=>{
+  const f=fixture(({body})=>success({total:101,rows:Array.from({length:body.showInfo.startNum===1?100:1},(_,i)=>({contID:'t'+(i+body.showInfo.startNum),contName:'x.txt',contSize:10,parentCatalogID:'/'}))}));
+  for(const q of ['','a"b','a'.repeat(21)])await assert.rejects(f.adapter.search(q),throwsCode('MOBILE_SEARCH_INVALID'));
+  assert.equal(f.calls.length,0);
+  const result=await f.adapter.search('x',{limit:200});assert.equal(result.entries.length,101);assert.ok(result.complete);
+  assert.deepEqual(f.calls.map(c=>c.body.showInfo.startNum),[1,101]);
+});
+
+test('one encrypted website share, exact file or folder, real server code, permanent and limited periods', async()=>{
+  for(const days of [0,1,7]){
+    const isDirectory=days===7;
+    const f=fixture(({path,body})=>{
+      if(path===HISTORY)return success({getOutLinkLstRes:{count:1,outLinks:[{linkID:'Link_123',expireTime:'20300102083000'}]}});
+      if(path==='/file/get')return success(rawFile('file-1','实际文件.txt','/',isDirectory?'folder':'file'));
+      assert.equal(path,'/IOutLink/getOutLink');const req=body.getOutLinkReq;
+      assert.equal(req.userDomainId,ACCOUNT.remoteUserId);assert.equal(req.period,days||undefined);assert.equal(req.periodUnit,1);
+      assert.equal(req.encrypt,1);assert.equal(req.passwdAutoFill,0);
+      assert.deepEqual(req.caIDLst.item,isDirectory?['file-1']:[]);assert.deepEqual(req.coIDLst.item,isDirectory?[]:['file-1']);
+      return {success:true,resultCode:'0',data:{getOutLinkResSet:[{linkID:'Link_123',linkUrl:LINK,passwd:'Qk13',other:'not-public'}]}};
+    });
+    const result=await f.adapter.createShare(remoteEntry({isDirectory}),{passwordMode:'random',expireDays:days});
+    assert.deepEqual(result,{url:LINK,remoteShareId:'Link_123',code:'Qk13',...(days?{expiresAt:'2030-01-02T00:30:00.000Z'}:{})});
+    assert.equal(f.calls.length,days?3:2);assert.doesNotMatch(JSON.stringify(f.returned),/not-public/);f.assertNoSecrets();
   }
+});
+
+test('share checks account, options, and current file before writing; uncertain replies are not sent twice',async()=>{
+  const options={passwordMode:'random',expireDays:1};
+  const f=fixture(({path})=>path==='/file/get'?success(rawFile()):success({getOutLinkResSet:[{linkID:'Link_123',linkUrl:LINK,passwd:''}]}));
+  for(const patch of [{expireDays:3},{passwordMode:'custom'},{passwordMode:'none'}])await assert.rejects(f.adapter.createShare(remoteEntry(),{...options,...patch}));
+  await assert.rejects(f.adapter.createShare(remoteEntry({accountId:'wrong'}),options));assert.equal(f.calls.length,0);
+  await assert.rejects(f.adapter.createShare(remoteEntry({size:9}),options),throwsCode('MOBILE_SHARE_MISMATCH'));
+  await assert.rejects(f.adapter.createShare(remoteEntry(),options),throwsCode('MOBILE_SHARE_UNCONFIRMED',{uncertain:true}));
+  assert.equal(f.calls.filter(c=>c.path==='/IOutLink/getOutLink').length,1);
+});
+
+test('outgoing history matches exact IDs, projects only counters and validates expiry and status', async()=>{
+  const f=fixture(({path,body})=>{
+    assert.equal(path,HISTORY);const q=body.getOutLinkLstReq;
+    assert.deepEqual(q,{needSetAccount:true,srt:1,srtDr:0,bNum:q.bNum,eNum:q.bNum+99,qryType:1});
+    const rows=q.bNum===1?Array.from({length:100},(_,i)=>({linkID:'other'+i,owner:'not-public'})):[
+      {linkID:'a',dlTimes:0,svTimes:'12',brwTimes:53,isOutLinkInvalid:0,passwd:'not-public'},
+      {linkID:'b',dlTimes:-1,svTimes:'1e7',brwTimes:'2',isOutLinkInvalid:1},
+      {linkID:'c',expireTime:'20200101000000',isOutLinkInvalid:1}];
+    return success({getOutLinkLstRes:{count:103,outLinks:rows}});
+  });
+  const stats=await f.adapter.shareStats(['a','b','c','d','a']);
+  assert.deepEqual(stats,[{remoteShareId:'a',downloads:0,saves:12,views:53},{remoteShareId:'b',views:2}]);
+  assert.deepEqual(f.calls.map(row=>row.body.getOutLinkLstReq.bNum),[1,101]);
+  for(const [remoteShareId,status] of [['a','active'],['b','revoked'],['c','expired'],['d','unknown']]){
+    assert.equal((await f.adapter.checkShare({provider:'mobile',accountId:ACCOUNT.id,remoteShareId})).status,status);
+  }
+  assert.doesNotMatch(JSON.stringify(f.returned),/not-public|other1/);f.assertNoSecrets();
+});
+
+test('account changes during a history response cannot leak or assign counters',async()=>{
+  const f=fixture(()=>{f.auth.userDomainId='changed';return success({getOutLinkLstRes:{count:1,outLinks:[{linkID:'a',dlTimes:2}]}});});
+  await assert.rejects(f.adapter.shareStats(['a']),throwsCode('MOBILE_ACCOUNT_MISMATCH'));
+});
+
+test('the unsupported web selection operation is explicit and locate uses the verified official folder route', async () => {
+  const f = fixture();
+  await assert.rejects(f.adapter.selection({}), throwsCode('MOBILE_UNSUPPORTED'));
   assert.equal(f.adapter.uploadInputSelector(), 'input[type="file"]#UploadFileBtn');
   await f.adapter.locate(remoteEntry({ parentId: TARGET.id, path: '/目标/实际文件.txt' }));
   assert.deepEqual(f.navigations, ['https://yun.139.com/w/#/main/folder-2']);

@@ -131,7 +131,7 @@ function assertEntry(entry,account) {
   return {...entry,id:String(entry.id),parentId:String(entry.parentId||''),size:Number(entry.size)||0};
 }
 function assertEntries(entries,account) {
-  if(!Array.isArray(entries)||!entries.length||entries.length>200)throw new Error('请选择1至200个远程文件或文件夹');
+  if(!Array.isArray(entries)||!entries.length)throw new Error('请选择远程文件或文件夹');
   const checked=Array.from(entries,entry=>assertEntry(entry,account));
   if(new Set(checked.map(entry=>entry.id)).size!==checked.length)throw new Error('不能重复选择同一个远程文件');
   return checked;
@@ -142,10 +142,14 @@ function assertDirectory(target) {
 }
 function hasGrant(file) {
   const resolved=path.resolve(file);
-  return [...fileGrants].some(grant=>resolved===grant||(resolved.startsWith(grant+path.sep)&&fs.existsSync(grant)&&fs.statSync(grant).isDirectory()));
+  if(fileGrants.has(resolved))return true;
+  for(let dir=path.dirname(resolved);;dir=path.dirname(dir)){
+    if(fileGrants.has(dir)&&fs.existsSync(dir)&&fs.statSync(dir).isDirectory())return true;
+    if(path.dirname(dir)===dir)return false;
+  }
 }
 function allowedLocalPaths(input) {
-  if(!Array.isArray(input)||!input.length||input.length>300)throw new Error('请先选择需要上传的文件或文件夹');
+  if(!Array.isArray(input)||!input.length)throw new Error('请先选择需要上传的文件或文件夹');
   return [...new Set(input.map(p=>path.resolve(String(p))))].map(p=>{
     if(!hasGrant(p)||!fs.existsSync(p))throw new Error('文件没有选择授权或已被移走，请重新选择');
     const stat=fs.lstatSync(p);if(stat.isSymbolicLink()||(!stat.isFile()&&!stat.isDirectory()))throw new Error('不支持该文件类型');
@@ -378,10 +382,15 @@ async function goToTarget(account,target,token) {
   throw new Error(`无法打开上传目标目录：${providerNames[account.provider]} ${target.path}，请重新选择目录`);
 }
 async function setNativeFileInput(context,adapter,file,isDirectory,jobId,onSubmitting,account,target,token) {
+  const submit=async()=>{
+    await onSubmitting();
+    assertTaskActive(token);
+    token.uploadPage=context.webContents;
+  };
   for(let attempt=0;attempt<3;attempt++){
     if(attempt>0)await goToTarget(account,target,token);
     assertTaskActive(token);
-    try{return await startNativeUpload({webContents:context.webContents,selector:adapter.uploadInputSelector(),file,isDirectory,jobId,onSubmitting});}
+    try{return await startNativeUpload({webContents:context.webContents,selector:adapter.uploadInputSelector(),file,isDirectory,jobId,onSubmitting:submit});}
     catch(error){if(error.code!=='UPLOAD_DIRECTORY_CHANGED'||attempt===2)throw error;}
   }
 }
@@ -465,7 +474,7 @@ async function runBatchUpload(job,token,account,adapter,initial,uploadKey,attemp
   const batchDir={id:batchDirEntry.id,path:batchDirEntry.path,name:batchDirEntry.name};
   const checkpoint={submitted:attempt?.submitted||false,batchDir,beforeIds:attempt?.beforeIds||initial.entries.map(e=>String(e.id)),items,size:expectedSize,since:attempt?.since||Date.now()};
   // Retain the created directory even if cancellation arrives during createFolder.
-  if(!quitting)store.setSetting(uploadKey,checkpoint);
+  if(!quitting&&!token.cleared)store.setSetting(uploadKey,checkpoint);
   assertTaskActive(token);
   await goToTarget(account,batchDir,token);assertTaskActive(token);
   const context=host.getContext(account.id);
@@ -500,7 +509,7 @@ async function runBatchUpload(job,token,account,adapter,initial,uploadKey,attemp
       if(item.isDirectory&&!await containsAnyFiles(item.file)){
         await markSubmitted();
         const folder=await adapter.createFolder(batchDir,item.name);
-        if(!quitting){item.remoteEntry=assertEntry(folder,account);store.setSetting(uploadKey,checkpoint);}
+        if(!quitting&&!token.cleared){item.remoteEntry=assertEntry(folder,account);store.setSetting(uploadKey,checkpoint);}
         assertTaskActive(token);await createEmptyChildren(adapter,folder,item.file,token);
       }else{
         await setNativeFileInput(context,adapter,item.file,item.isDirectory,job.id,markSubmitted,account,batchDir,token);
@@ -684,14 +693,14 @@ async function runTransfer(job,token) {
     };
     try{
       const result=await adapter.transferShare({...input,target:job.target,onSubmitting});
-      if(quitting)return;
+      if(quitting||token.cleared)return;
       if(!Array.isArray(result?.entries)||!result.entries.length)throw new Error('网盘未返回已确认的转存文件');
       entries=Array.from(result.entries,entry=>assertEntry(entry,account));
       if(new Set(entries.map(entry=>entry.id)).size!==entries.length)throw new Error('网盘返回了重复的转存文件');
       store.setSetting(key,{phase:'ready',entries,at:now()});
     }catch(error){
       const rejected=!error.taskId&&!error.uncertain&&(!submitted||error.rateLimited===true||error.loginRequired||['BAIDU_LOGIN_REQUIRED','BAIDU_TOKEN_REQUIRED','QUARK_LOGIN_REQUIRED'].includes(error.code));
-      if(!quitting)store.setSetting(key,{phase:rejected?'rejected':'unknown',...(error.taskId?{taskId:error.taskId}:{}),at:now()});
+      if(!quitting&&!token.cleared)store.setSetting(key,{phase:rejected?'rejected':'unknown',...(error.taskId?{taskId:error.taskId}:{}),at:now()});
       throw error;
     }
   }
@@ -729,11 +738,11 @@ async function runShare(job,token) {
         store.setSetting(key,{phase:'submitting',at:now()});
         result=await adapter.createShare(entry,job.options);
       }
-      if(quitting)return;
+      if(quitting||token.cleared)return;
       store.setSetting(key,{phase:'ready',result,at:now()});
     }
   }catch(error){
-    if(quitting)throw error;
+    if(quitting||token.cleared)throw error;
     const taskId=error.taskId||checkpoint?.taskId;
     const remoteShareId=error.remoteShareId||checkpoint?.remoteShareId;
     if(error.code==='QUARK_TASK_FAILED'&&error.taskStatus===3&&!remoteShareId){
@@ -767,6 +776,7 @@ async function pump(accountId) {
       try{
         if(job.kind==='upload'&&!job.remoteEntry)await runUpload(job,token);
         if(job.kind==='transfer'&&!job.remoteEntry)await runTransfer(job,token);
+        token.uploadPage=null;
         if(token.cancelled||quitting)continue;
         if(job.options.autoShare)await runShare(job,token);
         else saveJob(job,{status:'completed',progress:100,stageMessage:job.kind==='transfer'?'转存完成；自动分享已关闭':job.stageMessage.includes('跳过上传')?job.stageMessage:'远端上传已确认；自动分享已关闭'});
@@ -792,6 +802,23 @@ async function pump(accountId) {
   pumps.set(accountId,promise);
   try{await promise;}finally{pumps.delete(accountId);}
 }
+function stopJobs(ids){
+  const stopped=store.stopJobs(ids);
+  for(const id of stopped){
+    const token=activeJobs.get(id);
+    if(!token)continue;
+    token.cancelled=true;
+    token.controller?.abort();
+    // Interrupt the account's task-only uploader, never its separate user-facing window.
+    const page=token.uploadPage;
+    if(page&&!page.isDestroyed()){
+      try{page.reload();}catch{log('upload page already closed');}
+    }
+  }
+  if(stopped.length)publish();
+  return {stopped:stopped.length};
+}
+
 function begin(job){store.saveJob(job);publish();setImmediate(()=>pump(job.accountId).catch(e=>log('queue failed',{message:e.message})));return job;}
 
 function enqueueBatch(jobs,settings,cards){
@@ -938,9 +965,13 @@ const actions={
   async moveEntries({accountId,entries,target}={}){const account=getAccount(accountId),checked=assertEntries(entries,account),directory=assertDirectory(target);requireFeature(account,'move');return (await getAdapter(accountId)).move(checked,directory);},
   async deleteEntries({accountId,entries}={}){const account=getAccount(accountId),checked=assertEntries(entries,account);requireFeature(account,'remove');return (await getAdapter(accountId)).remove(checked);},
   async selectLocalFiles(kind){const result=await dialog.showOpenDialog(window,{title:kind==='folder'?'选择上传文件夹':'选择上传文件',properties:kind==='folder'?['openDirectory']:['openFile','multiSelections'],defaultPath:root,dontAddToRecent:true});if(result.canceled)return[];return Promise.all(result.filePaths.map(async p=>{fileGrants.add(path.resolve(p));return {paths:[p],name:path.basename(p),size:await calculateSize(p)};}));},
-  async startUpload(input){const account=getAccount(input.accountId);requireFeature(account,'upload');const target=assertDirectory(input.target);const options=normalizeOptions(input.options);if(options.autoShare)requireFeature(account,'share');const files=allowedLocalPaths(input.paths);const groups=options.batchFolderName?[files]:files.map(file=>[file]);const jobs=[];for(const localPaths of groups){const size=(await Promise.all(localPaths.map(calculateSize))).reduce((sum,value)=>sum+value,0);const job={id:randomUUID(),accountId:account.id,provider:account.provider,name:options.batchFolderName||path.basename(localPaths[0]),localPaths,target,options:{...options},kind:'upload',status:'queued',progress:0,size,transferred:0,stageMessage:'等待上传',createdAt:now(),updatedAt:now()};jobs.push(begin(job));}return jobs;},
+  async startUpload(input){
+    const {accountId,target,options,paths}=input;
+    const result=await actions.startMultiUpload({targets:[{accountId,target,options}],paths});
+    return result.jobs;
+  },
   async startMultiUpload({targets,paths:inputPaths,asBatch=false,autoMerge}={}){
-    if(!Array.isArray(targets)||!targets.length||targets.length>10)throw new Error('请选择1至10个上传账号');
+    if(!Array.isArray(targets)||!targets.length)throw new Error('请选择上传账号');
     const selected=Array.from(targets,value=>{
       if(!value||typeof value!=='object')throw new Error('无效的上传目标');
       const account=getAccount(value.accountId),options=normalizeOptions(value.options);requireFeature(account,'upload');if(options.autoShare)requireFeature(account,'share');
@@ -974,7 +1005,7 @@ const actions={
   async startTransfer({accountId,target,links,options}={}){
     const account=getAccount(accountId),directory=assertDirectory(target),normalized=normalizeOptions(options);
     requireFeature(account,'transfer');if(normalized.autoShare)requireFeature(account,'share');
-    if(!Array.isArray(links)||!links.length||links.length>200)throw new Error('请选择1至200条有效的转存链接');
+    if(!Array.isArray(links)||!links.length)throw new Error('请选择有效的转存链接');
     const items=Array.from(links,link=>({account,target:directory,options:normalized,input:transferInput(link,account)}));
     return queueTransfers(items);
   },
@@ -1015,13 +1046,10 @@ const actions={
     saveJob(job,{status:'queued',error:undefined,stageMessage:job.remoteEntry?job.kind==='transfer'?'仅重试分享，不会重新转存':'仅重试分享，不会重新上传':job.kind==='transfer'?'等待核对上次转存状态':'等待核对上次上传状态'});
     setImmediate(()=>pump(job.accountId).catch(e=>log('retry failed',{message:e.message})));
   },
+  stopJobs,
   cancelJob(id){
     const job=store.getJob(id);if(!job)throw new Error('任务不存在');
-    if(!['queued','uploading','confirming','sharing','transferring'].includes(job.status))throw new Error('任务已结束，不能取消');
-    const token=activeJobs.get(id);
-    if(token){token.cancelled=true;token.controller?.abort();}
-    const stageMessage=job.status==='uploading'||job.status==='confirming'?'已停止后续处理；网页中的上传请在原生任务处取消':job.status==='transferring'&&!job.sourceProvider?'已停止后续处理；已提交的转存请在官网确认':'已停止本地任务';
-    saveJob(job,{status:'cancelled',stageMessage});
+    if(!stopJobs([id]).stopped)throw new Error('任务已结束，不能取消');
   },
   copyShares(ids){const shares=store.getShares(ids);if(shares.length!==ids.length)throw new Error('部分分享记录已不存在');const text=formatShares(shares);clipboard.writeText(text);return text;},
   exportShares(ids){const shares=store.getShares(ids);if(shares.length!==ids.length||!shares.length)throw new Error('请选择有效分享记录');const text=formatShares(shares);const file=path.join(paths.exports,`shares-${Date.now()}.txt`);fs.writeFileSync(file,text,'utf8');return file;},
@@ -1048,7 +1076,7 @@ const actions={
   },
   async batchReshare({shareIds,optionsByProvider,options}={}){
     if(!Array.isArray(shareIds)||!shareIds.length)throw new Error('请选择需要重新分享的记录');
-    const ids=[...new Set(shareIds)];if(ids.length>200)throw new Error('一次最多重新分享200条记录');
+    const ids=[...new Set(shareIds)];
     if(optionsByProvider!==undefined&&(!optionsByProvider||typeof optionsByProvider!=='object'||Array.isArray(optionsByProvider)))throw new Error('无效的分网盘分享选项');
     const shares=store.getShares(ids);
     const plans=await Promise.all(shares.map(async share=>{
@@ -1092,7 +1120,12 @@ const actions={
   mergeCards(targetId,sourceId){const card=store.mergeCards(targetId,sourceId);publish();return card;},
   splitCard(cardId,shareIds){const cards=store.splitCard(cardId,shareIds);publish();return cards;},
   renameCard(id,title){const card=store.renameCard(id,title);publish();return card;},
-  clearFinishedJobs(){const result=store.clearFinishedJobs();publish();return result;},
+  clearFinishedJobs(ids){
+    const result=store.clearFinishedJobs(ids);
+    const selected=ids===undefined?null:new Set(ids);
+    for(const [id,token] of activeJobs)if(token.cancelled&&(!selected||selected.has(id)))token.cleared=true;
+    publish();return result;
+  },
   removeCard(id){store.removeCard(id);publish();},
 };
 
@@ -1173,7 +1206,7 @@ async function createWindow(){
   });
   accountMonitor.start();
   ipcMain.handle('panel:call',async(event,method,...args)=>{trusted(event);if(quitting)throw new Error('工作台正在关闭');if(!Object.prototype.hasOwnProperty.call(actions,method))throw new Error('Unknown method');try{return await actions[method](...args);}catch(error){log('operation failed',{method,message:error.message});throw new Error(error.message);}});
-  ipcMain.on('panel:grant-drop',(event,values)=>{try{trusted(event);if(!Array.isArray(values)||values.length>300)throw new Error('Invalid drop');const allowed=values.filter(p=>typeof p==='string'&&path.isAbsolute(p)&&fs.existsSync(p));for(const p of allowed)fileGrants.add(path.resolve(p));event.returnValue=allowed;}catch{event.returnValue=[];}});
+  ipcMain.on('panel:grant-drop',(event,values)=>{try{trusted(event);if(!Array.isArray(values))throw new Error('Invalid drop');const allowed=values.filter(p=>typeof p==='string'&&path.isAbsolute(p)&&fs.existsSync(p));for(const p of allowed)fileGrants.add(path.resolve(p));event.returnValue=allowed;}catch{event.returnValue=[];}});
   const project = 'https://github.com/tswawa/PanNest';
   window.webContents.setWindowOpenHandler(({url})=>{
     if(url===project || url===`${project}/releases/latest` || url===`${project}/issues`){

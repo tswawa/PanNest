@@ -127,7 +127,7 @@ test('exports pre-page feature flags and root navigation contract', () => {
   assert.equal(Object.isFrozen(FEATURES), true);
   assert.deepEqual(FEATURES, {
     list: true, search: true, createFolder: true, rename: true, move: true, remove: true,
-    upload: true, share: true, transfer: true, shareStats: false,
+    upload: true, share: true, transfer: true, shareStats: true,
   });
   assert.deepEqual(f.adapter.rootDirectory, ROOT);
   assert.equal(f.adapter.homeUrl, HOME);
@@ -480,9 +480,9 @@ test('task listing projects only public task fields and retains the real continu
   });
 });
 
-test('unsupported sharing operations report explicit blockers without requests', async () => {
+test('resuming a share remains unsupported without requests', async () => {
   const f = fixture();
-  for (const name of ['shareStats', 'resumeShare']) await assert.rejects(f.adapter[name](), { code: 'XUNLEI_UNSUPPORTED' });
+  await assert.rejects(f.adapter.resumeShare(), { code: 'XUNLEI_UNSUPPORTED' });
   assert.equal(f.calls.length, 0);
   assert.equal(f.scripts.length, 0);
 });
@@ -502,9 +502,107 @@ test('sharing follows the official private-copy request and retains the server-g
 test('ambiguous share responses stay uncertain and owner share checks never visit the public URL',async()=>{
   const bad=fixture(()=>({share_id:'remote-real',share_url:'https://evil.example/s/foo',pass_code:'1234'}));
   await assert.rejects(bad.adapter.createShare(entry(),{passwordMode:'random',expireDays:0}),error=>error.uncertain&&error.code==='XUNLEI_SHARE_UNCONFIRMED');
-  const own=fixture(({endpoint,params})=>{assert.equal(endpoint,'share/list');return params.page_token?{data:[{share_id:'mine',share_status:'OK'}]}:{data:[],next_page_token:'next'};});
+  const own = fixture(({ endpoint, params }) => {
+    assert.equal(endpoint, 'share/list');
+    return params.page_token ? { data: [{ share_id: 'mine', share_status: 'OK', view_count: 1, pass_code: 'Ab12' }] } :
+      { data: [], next_page_token: 'next' };
+  });
   assert.equal((await own.adapter.checkShare({provider:'xunlei',accountId:ACCOUNT.id,remoteShareId:'mine',url:'https://pan.xunlei.com/s/mine'})).status,'active');
+  assert.deepEqual(plain(own.projections[1].data.shares), [{ share_id: 'mine', share_status: 'OK' }]);
   assert.equal(own.calls.length,2);assert.equal(own.navigations.length,0);
+});
+
+test('shareStats reads only matching owner counters and keeps IDs out of the website request', async () => {
+  const f = fixture(({ params }) => params.page_token ? {
+    data: [
+      { share_id: 'Mine_A', view_count: 99 },
+      { share_id: 'Mine-B', view_count: '0', restore_count: 0, share_url: 'private', pass_code: 'Ab12' },
+    ], next_page_token: 'unused',
+  } : {
+    data: [
+      { share_id: 'mine_a', view_count: 10 },
+      { share_id: 'unrelated', get restore_count() { throw Error('Unrequested counter'); } },
+      { share_id: 'Mine_A', view_count: 123, restore_count: '7', share_status: 'OK', title: 'private',
+        get pass_code() { throw Error('Private share metadata'); } },
+    ], next_page_token: 'next',
+  });
+  assert.deepEqual(await f.adapter.shareStats(['Mine_A', 'Mine-B', 'Mine_A']), [
+    { remoteShareId: 'Mine_A', views: 123, saves: 7 },
+    { remoteShareId: 'Mine-B', views: 0, saves: 0 },
+  ]);
+  assert.deepEqual(f.calls.map(call => call.params), [
+    { space: '', limit: 100, page_token: '' }, { space: '', limit: 100, page_token: 'next' },
+  ]);
+  assert.ok(f.calls.every(({ kind, endpoint, options }) => kind === 'drive' && endpoint === 'share/list' &&
+    !options.method && options.retry === 0 && options.signal instanceof AbortSignal));
+  assert.deepEqual(plain(f.projections.map(result => result.data.shares)), [
+    [{ share_id: 'Mine_A', view_count: 123, restore_count: '7' }],
+    [{ share_id: 'Mine-B', view_count: '0', restore_count: 0 }],
+  ]);
+  assert.equal(f.forbiddenReads(), 0);
+  assert.deepEqual(f.navigations, []);
+  assert.deepEqual(f.registeredKeys(), []);
+});
+
+test('shareStats accepts explicit downloads and saves as they appear, never guesses from limits or sentinels', async () => {
+  const invalid = [null, false, '', ' ', -1, '-1', '100+', '1e2', 1.5, '9007199254740993', [], {}];
+  const data = [
+    { share_id: 'views', view_count: '42', restore_limit: 100, restore_count_left: 90, download_count: 12 },
+    { share_id: 'saves', view_count: -1, restore_count: '0' },
+    { share_id: 'unknown', file_num: 5, restore_count_left: 0, restore_limit: 1, restore_count: '-2' },
+    { share_id: 'zero', download_count: 0, restore_count: '-2', view_count: '0' },
+    ...invalid.map((value, i) => ({ share_id: `bad-${i}`, view_count: value, restore_count: value })),
+  ];
+  const f = fixture(() => ({ data }));
+  assert.deepEqual(await f.adapter.shareStats([...data.map(item => item.share_id), 'absent']), [
+    { remoteShareId: 'views', views: 42, downloads: 12 }, { remoteShareId: 'saves', saves: 0 },
+    { remoteShareId: 'zero', views: 0, downloads: 0 },
+  ]);
+});
+
+test('shareStats follows empty pages, stops at five pages or a cursor cycle, and omits unseen IDs', async () => {
+  const f = fixture((_, page) => ({
+    data: page < 5 ? [] : [{ share_id: `id-${page}`, view_count: page }], next_page_token: `next-${page}`,
+  }));
+  assert.deepEqual(await f.adapter.shareStats(['id-5', 'id-6']), [{ remoteShareId: 'id-5', views: 5 }]);
+  assert.deepEqual(f.calls.map(call => call.params.page_token), ['', 'next-1', 'next-2', 'next-3', 'next-4']);
+  const cycle = fixture(({ params }) => ({ data: [], next_page_token: params.page_token === 'A' ? 'B' : 'A' }));
+  assert.deepEqual(await cycle.adapter.shareStats(['missing']), []);
+  assert.deepEqual(cycle.calls.map(call => call.params.page_token), ['', 'A', 'B']);
+});
+
+test('owner reads reject invalid IDs and foreign accounts before accessing the page', async () => {
+  const f = fixture();
+  assert.deepEqual(await f.adapter.shareStats([]), []);
+  for (const ids of [undefined, 'mine', [1], [''], ['mine', `${HOME}s/mine`], [{ remoteShareId: 'mine' }]]) {
+    await assert.rejects(f.adapter.shareStats(ids), TypeError);
+  }
+  await assert.rejects(f.adapter.checkShare({ provider: 'xunlei', accountId: 'other', remoteShareId: 'mine' }), TypeError);
+  assert.equal(f.scripts.length, 0);
+});
+
+test('shareStats propagates verification and login failures without retries, private errors or partial success', async () => {
+  for (const challenge of [
+    { error: 'captcha_required', error_code: 9, error_description: 'private' },
+    { share_status: 'USER_VIEW_RISK' }, { params: { risk_timeout_reject: 'true' } },
+  ]) {
+    const f = fixture((_, page) => page === 1 ? { data: [{ share_id: 'a', view_count: 1 }], next_page_token: 'next' } : challenge);
+    await assert.rejects(f.adapter.shareStats(['a', 'b']), error => error.code === 'XUNLEI_VERIFICATION_REQUIRED' &&
+      error.rateLimited && !error.uncertain && !error.message.includes('private'));
+    assert.equal(f.calls.length, 2);
+    assert.doesNotMatch(JSON.stringify(f.projections), /private/);
+  }
+  const login = fixture(() => { throw { status: 401 }; });
+  await assert.rejects(login.adapter.shareStats(['mine']), { code: 'XUNLEI_LOGIN_REQUIRED', loginRequired: true });
+});
+
+test('shareStats rejects malformed owner pages and invalid cursors', async () => {
+  for (const page of [{}, { data: {} }, { data: Array(101).fill({}) }, { data: [], next_page_token: {} },
+    { data: [], next_page_token: 'bad\n' }, { data: [], has_more: true }]) {
+    const f = fixture(() => page);
+    await assert.rejects(f.adapter.shareStats(['mine']), { code: 'XUNLEI_INVALID_RESPONSE' });
+    assert.equal(f.calls.length, 1);
+  }
 });
 
 const SHARE_ID = 'MiX-Share_5';

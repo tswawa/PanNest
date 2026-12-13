@@ -2,7 +2,6 @@
 
 const { parse: parseCsv } = require('csv-parse/sync');
 
-const LINK_LIMIT = 200;
 const MOBILE_HOSTS = new Set(['yun.139.com', 'caiyun.139.com']);
 const UNSUPPORTED_TRANSFER_HOSTS = new Set(['pan.uc.cn', 'caiyun.feixin.10086.cn',...MOBILE_HOSTS]);
 const IMPORT_CANDIDATES = /(?:\b[a-z][a-z0-9+.-]*:\/\/|\bhttps?:\/|\/\/)(?:[^\s<>"'`,;\u3000-\u303f\uff00-\uffef\u3400-\u9fff]|[,;](?!https?:\/\/))*/giu;
@@ -36,7 +35,7 @@ function readLink(url) {
   if (MOBILE_HOSTS.has(url.hostname)) {
     // A legacy /m/i URL uses the first query component as a bare ID; modern
     // routes carry the same identity (and sometimes a code) in the hash.
-    const route=/^https:\/\/(?:yun\.139\.com\/(?:shareweb\/#\/w\/i\/|w\/#\/share\/)|(?:caiyun|yun)\.139\.com\/m\/i\?)([A-Za-z0-9_-]{1,256})\/?(?:[?&](?:(?:code|pwd|passwd)=)?([A-Za-z0-9]{4}))?$/.exec(url.href);
+    const route=/^https:\/\/(?:yun\.139\.com\/(?:shareweb\/#\/w\/i\/|w\/#\/share\/)|(?:caiyun|yun)\.139\.com\/(?:m\/i\?|w\/r\?linkID=|w\/#\/i\?linkID=))([A-Za-z0-9_-]{1,256})\/?(?:[?&](?:(?:code|pwd|passwd)=)?([A-Za-z0-9]{4}))?$/.exec(url.href);
     if (!route) return null;
     return {provider:'mobile', url:url.href, baseUrl:`https://yun.139.com/shareweb/#/w/i/${route[1]}`,
       key:`mobile:${route[1]}`,code:route[2] || ''};
@@ -122,7 +121,7 @@ function parseShareLinks(text) {
     const existing = links.get(key);
     if (existing) {
       if (!existing.code && code) existing.code = code;
-    } else if (links.size < LINK_LIMIT) {
+    } else {
       links.set(key, { provider: link.provider, url: link.url, code });
     }
   }
@@ -185,16 +184,12 @@ function parseTransferImport(input) {
     }
     if (seen.has(link.key)) {
       duplicates += 1;
-    } else if (links.length < LINK_LIMIT) {
+    } else {
       const item = { provider: link.provider, url: link.url, code: '' };
       links.push(item);
       seen.set(link.key, item);
-    } else {
-      // Remember only the key so repeats beyond the limit don't inflate overflow.
-      seen.set(link.key, null);
     }
     const first = seen.get(link.key);
-    if (!first) continue;
     if (!first.name && entry.name) first.name = entry.name;
     for (const code of [link.code, normalizeCode(entry.code,link.provider)]) {
       if (!code) continue;
@@ -202,7 +197,7 @@ function parseTransferImport(input) {
       else if (first.code !== code) conflicts.add(first.url);
     }
   }
-  return { links, duplicates, invalid, unsupported, overflow: seen.size - links.length, conflicts: [...conflicts] };
+  return { links, duplicates, invalid, unsupported, overflow: 0, conflicts: [...conflicts] };
 }
 
 module.exports = { parseShareLinks, parseTransferImport, transferKey };

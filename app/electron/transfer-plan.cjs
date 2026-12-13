@@ -16,8 +16,8 @@ function isOutstanding(row) {
 function planTransfers(store, { links, targets, skipSaved = true, mode='same', sourceAccounts={} }, { assertDirectory, transferInput }) {
   if (!['same','cross'].includes(mode)) throw new Error('请选择单网盘或跨网盘转存');
   const cross = mode === 'cross';
-  if (!Array.isArray(links) || links.length > 200) throw new Error('每批最多 200 条链接');
-  if (!Array.isArray(targets) || targets.length > 10) throw new Error('每批最多选择 10 个目标账号');
+  if (!Array.isArray(links)) throw new Error('请选择要转存的链接');
+  if (!Array.isArray(targets)) throw new Error('请选择目标账号');
   const accounts = new Map(store.listAccounts().map(account => [account.id, account]));
   const selected = new Map();
   for (const item of targets) {

@@ -16,6 +16,12 @@ const { fetchDriveFile } = require('../relay-fetch.cjs');
 // https://static-pan.xunlei.com/prod/7b66fe42-1660924/app.36dbf2a40a64b1ff55d3.js
 //   share/getShareFileInfo uses share/file_info -> file_info; drive/getFileInfo
 //   returns the file directly. Use module 2.f without committing to the page store.
+//   share/getSharedList uses GET share/list -> data[].share_id, next_page_token.
+// https://static-pan.xunlei.com/prod/7b66fe42-1660924/pages/share/pc/index.9fd5ecfcd670ea5fba2b.js
+//   My Shares: personal space, limit 100; view_count = 浏览次数. The UI displays
+//   negative values as 100+, not an exact count. restore_limit is a quota.
+// https://static-pan.xunlei.com/prod/7b66fe42-1660924/mobile-my-share-detail.fa09ec802646a225f07d.js
+//   Detail labels: view_count = 浏览, restore_count = 转存. Only accept explicit counters.
 // https://static-pan.xunlei.com/prod/7b66fe42-1660924/111.4adf361f9a1b0af5cb2e.js
 //   PC readRoot pages through share (share/detail is for children); RESTORE_START
 //   uses restore_task_id, RESTORE_COMPLETE is synchronous.
@@ -32,7 +38,7 @@ const ROOT = Object.freeze({ id: 'root', path: '/', name: '/' });
 const apiParent = id => id === 'root' ? '' : id;
 const FEATURES = Object.freeze({
   list: true, search: true, createFolder: true, rename: true, move: true, remove: true,
-  upload: true, share: true, transfer: true, shareStats: false,
+  upload: true, share: true, transfer: true, shareStats: true,
 });
 const TIMEOUT_MS = 15000;
 const PAGE_SIZE = 100;
@@ -62,7 +68,7 @@ function validPath(value) {
     !value.split('/').some(part => part === '.' || part === '..');
 }
 const join = (parent, name) => `${parent === '/' ? '' : parent}/${name}`;
-function byteCount(value) {
+function safeCount(value) {
   if (typeof value !== 'number' && !(typeof value === 'string' && /^\d+$/.test(value))) return null;
   const number = Number(value);
   return Number.isSafeInteger(number) && number >= 0 ? number : null;
@@ -284,7 +290,10 @@ async function executeInPage(operation, params, build, timeoutMs) {
       case 'getTask': pending = client.f(`tasks/${params.id}`, {}, options); break;
       case 'listTasks': pending = client.f('tasks', params, options); break;
       case 'createShare': pending = client.f('share',params,{...options,method:'POST',withCaptcha:true}); break;
-      case 'listShares': pending = client.f('share/list',params,options); break;
+      case 'listShares':
+        // Keep the caller's IDs out of the request. Never use the public list mode.
+        pending = client.f('share/list', { space: '', limit: params.limit, page_token: params.cursor }, options);
+        break;
       case 'download':
         if (params.abortSlot) Object.defineProperty(window, params.abortSlot, { configurable: true, value: () => controller.abort() });
         pending = params.shareId ? readShare() : readDownload();
@@ -325,9 +334,21 @@ async function executeInPage(operation, params, build, timeoutMs) {
         data = { tasks: raw.tasks.map(task), ...pick(raw, ['next_page_token']) };
         break;
       case 'createShare':data=pick(raw,['share_id','share_url','pass_code','expiration_time','expire_time']);break;
-      case 'listShares':
-        if(!Array.isArray(raw.data)||raw.data.length>100)return fail('XUNLEI_INVALID_RESPONSE');
-        data={shares:raw.data.map(item=>pick(item,['share_id','share_status','share_url','pass_code','expiration_time','expire_time'])),...pick(raw,['next_page_token'])};break;
+      case 'listShares': {
+        if (raw.share_status === 'USER_VIEW_RISK' || [true, 'true'].includes(raw.params?.risk_timeout_reject)) return fail('XUNLEI_VERIFICATION_REQUIRED');
+        if (!Array.isArray(raw.data) || raw.data.length > params.limit ||
+            (raw.next_page_token !== undefined && typeof raw.next_page_token !== 'string') ||
+            (raw.has_more && !raw.next_page_token)) return fail('XUNLEI_INVALID_RESPONSE');
+        const wanted = new Set(params.ids);
+        const fields = params.stats ? ['view_count', 'restore_count', 'download_count'] : ['share_status'];
+        const shares = [];
+        for (const item of raw.data) {
+          const id = Number.isSafeInteger(item?.share_id) && item.share_id > 0 ? String(item.share_id) : item?.share_id;
+          if (wanted.delete(id)) shares.push({ share_id: id, ...pick(item, fields) });
+        }
+        data = { shares, ...pick(raw, ['next_page_token']) };
+        break;
+      }
       case 'restoreShare':
         if ((raw.share_status !== undefined && raw.share_status !== 'OK') || (raw.share_id !== undefined && raw.share_id !== params.shareId) ||
             (raw.file_id !== undefined && !scalar(raw.file_id))) return fail('XUNLEI_INVALID_RESPONSE');
@@ -422,7 +443,7 @@ function createAdapter(context) {
         !validName(raw.name) || !['drive#folder', 'drive#file'].includes(raw.kind) ||
         (raw.space !== undefined && raw.space !== '')) throw failure('Xunlei returned invalid file metadata or a file outside the personal drive.');
     const isDirectory = raw.kind === 'drive#folder';
-    const size = raw.size === undefined && isDirectory ? 0 : byteCount(raw.size);
+    const size = raw.size === undefined && isDirectory ? 0 : safeCount(raw.size);
     if (size === null) throw failure('Xunlei returned a missing or unsafe file size.');
     const item = { id: identifier(raw.id), parentId: identifier(raw.parent_id, true), name: raw.name, isDirectory, size, trashed: raw.trashed === true };
     if (raw.modified_time !== undefined) {
@@ -513,8 +534,8 @@ function createAdapter(context) {
   }
   async function quota() {
     const data = await call('quota');
-    const used = byteCount(data.quota?.usage);
-    const total = byteCount(data.quota?.limit);
+    const used = safeCount(data.quota?.usage);
+    const total = safeCount(data.quota?.limit);
     if (used === null || total === null) throw failure('Xunlei quota response omitted valid quota.usage or quota.limit.');
     return { used, total, updatedAt: new Date().toISOString() };
   }
@@ -688,16 +709,44 @@ function createAdapter(context) {
     const expiry=result.expiration_time||result.expire_time;
     return {remoteShareId:result.share_id,url:url.href,code:result.pass_code,...(expiry&&Number.isFinite(Date.parse(expiry))?{expiresAt:new Date(expiry).toISOString()}:{})};
   }
-  async function checkShare(share){
-    if(share.provider!=='xunlei'||share.accountId!==account.id||!identifier(share.remoteShareId))throw new TypeError('分享与迅雷账号不对应');
-    let cursor='',status='unknown';
-    for(let page=0;page<5;page++){
-      const result=await call('listShares',{limit:100,page_token:cursor,space:''});
-      const item=result.shares.find(item=>String(item.share_id)===share.remoteShareId);
-      if(item){status=item.share_status==='OK'?'active':item.share_status==='EXPIRED'?'expired':['DELETED','CANCELED','CANCELLED'].includes(item.share_status)?'revoked':'unknown';break;}
-      const next=nextToken(result);if(!next||next===cursor)break;cursor=next;
+  async function ownShares(remoteShareIds, stats = false) {
+    if (!Array.isArray(remoteShareIds)) throw new TypeError('Xunlei requires an array of share ids.');
+    const remaining = new Set(remoteShareIds);
+    for (const id of remaining) {
+      if (typeof id !== 'string' || !identifier(id)) throw new TypeError('Xunlei requires exact remote share ids.');
     }
-    return {status,checkedAt:new Date().toISOString()};
+    const shares = [], seen = new Set();
+    let cursor = '';
+    while (remaining.size && seen.size < 5 && !seen.has(cursor)) {
+      seen.add(cursor);
+      const data = await call('listShares', { ids: [...remaining], stats, cursor, limit: PAGE_SIZE });
+      for (const item of data.shares) {
+        if (remaining.delete(item.share_id)) shares.push(item);
+      }
+      cursor = nextToken(data);
+      if (!cursor) break;
+    }
+    return shares;
+  }
+  async function checkShare(share) {
+    if (share.provider !== 'xunlei' || share.accountId !== account.id) throw new TypeError('分享与迅雷账号不对应');
+    const [item] = await ownShares([share.remoteShareId]);
+    const code = item?.share_status;
+    const status = code === 'OK' ? 'active' : code === 'EXPIRED' ? 'expired' :
+      ['DELETED', 'CANCELED', 'CANCELLED'].includes(code) ? 'revoked' : 'unknown';
+    return { status, checkedAt: new Date().toISOString() };
+  }
+  async function shareStats(remoteShareIds) {
+    const rows = [];
+    for (const item of await ownShares(remoteShareIds, true)) {
+      const stats = {};
+      for (const [key, value] of [['views', item.view_count], ['saves', item.restore_count], ['downloads', item.download_count]]) {
+        const count = safeCount(value);
+        if (count !== null) stats[key] = count;
+      }
+      if (Object.keys(stats).length) rows.push({ remoteShareId: item.share_id, ...stats });
+    }
+    return rows;
   }
   async function downloadRequest(params, signal) {
     signal?.throwIfAborted();
@@ -754,7 +803,7 @@ function createAdapter(context) {
     }
     const metadata = (raw, folderId) => {
       const id = identifier(raw?.id), isDirectory = raw?.kind === 'drive#folder';
-      const size = isDirectory ? 0 : byteCount(raw?.size);
+      const size = isDirectory ? 0 : safeCount(raw?.size);
       if (!id || !validName(raw.name) || (!isDirectory && raw.kind !== 'drive#file') || size === null || raw.trashed || specialSpace(raw) ||
           (raw.space !== undefined && raw.space !== '') || (raw.phase !== undefined && raw.phase !== 'PHASE_TYPE_COMPLETE') ||
           (folderId && identifier(raw.parent_id) !== folderId)) throw incomplete();
@@ -772,7 +821,7 @@ function createAdapter(context) {
       const personal = await downloadRequest({ id: personalId }, signal);
       const item = metadata(personal);
       if (item.id !== personalId || !sameFile(shared, item) || item.name !== ownedEntry.name || item.isDirectory !== ownedEntry.isDirectory ||
-          (!item.isDirectory && item.size !== byteCount(ownedEntry.size))) throw incomplete();
+          (!item.isDirectory && item.size !== safeCount(ownedEntry.size))) throw incomplete();
       files = [personal];
     }
     const source = personalId ? {} : link;
@@ -821,7 +870,7 @@ function createAdapter(context) {
       sources = Array.from(files, raw => {
         const id = identifier(raw.id);
         const isDirectory = raw.kind === 'drive#folder';
-        const size = isDirectory ? 0 : byteCount(raw.size);
+        const size = isDirectory ? 0 : safeCount(raw.size);
         if (!id || ids.has(id) || !validName(raw.name) || (!isDirectory && raw.kind !== 'drive#file') || size === null ||
             raw.trashed || specialSpace(raw) || (raw.space !== undefined && raw.space !== '') ||
             (raw.phase !== undefined && raw.phase !== 'PHASE_TYPE_COMPLETE')) throw failure(messages.XUNLEI_SHARE_INCOMPLETE, 'XUNLEI_SHARE_INCOMPLETE');
@@ -879,7 +928,7 @@ function createAdapter(context) {
       if (typeof webContents.loadURL !== 'function') throw failure(messages.XUNLEI_PAGE_REQUIRED, 'XUNLEI_PAGE_REQUIRED');
       await webContents.loadURL(directoryUrl(target));
     },
-    createShare, checkShare, transferShare, resolveDownload, shareStats: unsupported, resumeShare: unsupported,
+    createShare, checkShare, transferShare, resolveDownload, shareStats, resumeShare: unsupported,
     uploadInputSelector: () => 'input[type="file"]:not([webkitdirectory])',
   };
 }

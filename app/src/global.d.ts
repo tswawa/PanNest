@@ -290,7 +290,8 @@ export interface PanelAPI {
   }): Promise<Job[]>
   checkShares?(ids?: string[]): Promise<ShareCheckSummary>
   syncShareStats(): Promise<{updated:number; failed:number; skipped:number}>
-  clearFinishedJobs(): Promise<{ removed: number }>
+  clearFinishedJobs(ids: string[]): Promise<{ removed: number }>
+  stopJobs(ids: string[]): Promise<{ stopped: number }>
   retryJob(id: string): Promise<void>
   cancelJob(id: string): Promise<void>
   copyShares(ids: string[]): Promise<string>

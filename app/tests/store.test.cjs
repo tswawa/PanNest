@@ -1450,6 +1450,20 @@ test('statistics follow the exact owner and share through regroup and reopen wit
   assert.equal(state.store.getShare(sa.id).checkedAt,undefined);
 });
 
+test('sparse share snapshots keep each previous metric, accept zero, and resume when data returns',async t=>{
+  const state=await fixture(t),owner=account(state.store,'xunlei');
+  const share=state.store.saveShare({...shareInput(owner),url:'https://pan.xunlei.com/s/demo'});
+  const remoteShareId=share.remoteShareId;
+  const apply=patch=>state.store.saveShareStats(owner.id,[{remoteShareId,...patch}],DATE);
+  assert.equal(apply({downloads:2,saves:8,views:3}),1);
+  assert.equal(apply({saves:-2,views:9}),1);
+  assert.equal(apply({downloads:null,saves:'',views:undefined}),0);
+  await state.reopen();
+  assert.deepEqual(state.store.getShare(share.id).stats,{downloads:2,saves:8,views:9,syncedAt:DATE});
+  assert.equal(apply({downloads:0,saves:12}),1);
+  assert.deepEqual(state.store.getShare(share.id).stats,{downloads:0,saves:12,views:9,syncedAt:DATE});
+});
+
 test('updates and persists all share statuses with explicit or default check timestamps', async (t) => {
   const state = await fixture(t);
   const owner = account(state.store);

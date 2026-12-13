@@ -8,7 +8,7 @@ const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
 function manifest(nodes) {
-  let total = 0, count = 0;
+  let total = 0;
   const seen = new Set();
   function walk(items, level) {
     if (!Array.isArray(items) || level > 64) throw Error('分享目录结构不完整或层级过深');
@@ -22,7 +22,6 @@ function manifest(nodes) {
       names.add(normalized);
       if (!id || seen.has(id) || typeof isDirectory !== 'boolean') throw Error('分享包含重复或缺失的文件标识');
       seen.add(id);
-      if (++count > 10000) throw Error('单条分享超过 10000 个项目，请分批转存');
       if (isDirectory) return { id, name, isDirectory, children: walk(node.children, level + 1) };
       if (!Number.isSafeInteger(size) || size < 0 || !Number.isSafeInteger(total + size) || typeof node.open !== 'function') {
         throw Error('来源网盘未提供完整的文件大小或下载权限');

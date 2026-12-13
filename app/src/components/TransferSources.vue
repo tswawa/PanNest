@@ -2,8 +2,8 @@
 import { computed, onBeforeUnmount, reactive, ref, shallowRef, watch } from 'vue'
 import { Check, FileUp, Link2, LoaderCircle, Plus, RefreshCw, Upload, X } from 'lucide-vue-next'
 import { errorMessage, providerNames } from './workbench'
-import { emptyImport, linkKey, linkLimit, mergeImports, readTransferFile, withCode } from './transferImport'
-import type { PanelAPI, ParsedShareLink, Share } from '../global'
+import { createImportMerger, emptyImport, linkKey, mergeImports, readTransferFile, withCode } from './transferImport'
+import type { PanelAPI, ParsedShareLink, Share, TransferImport } from '../global'
 import type { BatchSources } from './batchSources'
 
 const props = defineProps<{ panel?: PanelAPI; initialShares: Share[]; restored?:BatchSources['links']; busy: boolean }>()
@@ -19,9 +19,9 @@ for (const { provider, url, code, name, id } of props.initialShares) {
 }
 
 // Files and warehouse items are retained; the current textarea is a replaceable import.
-const retained = shallowRef(props.restored?.retained ?? mergeImports(emptyImport(), warehouse))
-const pasted = shallowRef(emptyImport())
-const report = computed(() => mergeImports(retained.value, pasted.value))
+const retained = shallowRef(props.restored?.retained ?? mergeImports(warehouse))
+const pasted = shallowRef<TransferImport>()
+const report = computed(() => pasted.value ? mergeImports(retained.value, pasted.value) : retained.value)
 const excluded = reactive(new Set<string>(props.restored?.excluded))
 const edits = reactive(new Map<string, string>(props.restored?.edits))
 const raw = ref(props.restored?.raw ?? '')
@@ -45,7 +45,7 @@ async function parse(text: string, format: 'csv' | 'text') {
 watch([raw, retry], ([text], _, onCleanup) => {
   parseError.value = ''
   parsing.value = Boolean(text.trim())
-  pasted.value = emptyImport()
+  pasted.value = undefined
   if (!parsing.value) return
   let current = true
   const timer = setTimeout(async () => {
@@ -69,6 +69,8 @@ function keepPaste() {
   textarea.value?.focus()
 }
 
+// Merge once per batch, but keep completed files available to draft snapshots.
+let pending: ReturnType<typeof createImportMerger> | undefined
 async function importFiles(files: FileList | File[] | null) {
   if (!files?.length || props.busy || reading.value) return
   const batch = Array.from(files)
@@ -85,14 +87,20 @@ async function importFiles(files: FileList | File[] | null) {
         if (disposed) return
         const result = await parse(text, /\.csv$/i.test(file.name) ? 'csv' : 'text')
         if (disposed) return
-        if (raw.value) keepPaste()
-        retained.value = mergeImports(retained.value, result)
+        if (!pending) {
+          if (raw.value) keepPaste()
+          pending = createImportMerger()
+          pending.add(retained.value)
+        }
+        pending.add(result)
         if (!result.links.length) throw new Error('未识别到可转存的链接')
       } catch (cause) {
         fileErrors.value.push(`${file.name}：${errorMessage(cause)}`)
       }
     }
   } finally {
+    if (pending && !disposed) retained.value = pending.result()
+    pending = undefined
     reading.value = false
   }
 }
@@ -155,7 +163,7 @@ function resolveDrop(upload: boolean) {
 }
 
 function snapshot() {
-  return { raw:raw.value, retained:retained.value, excluded:[...excluded], edits:[...edits] }
+  return { raw:raw.value, retained:pending?.result() ?? retained.value, excluded:[...excluded], edits:[...edits] }
 }
 
 defineExpose({ offerDrop, snapshot })
@@ -165,11 +173,11 @@ defineExpose({ offerDrop, snapshot })
   <section class="transfer-sources" aria-label="链接来源">
     <div class="source-heading">
       <h3>链接来源</h3>
-      <span>{{ rows.length }} / {{ linkLimit }}</span>
+      <span>{{ rows.length }} 条</span>
       <div class="dialog-spacer" />
       <input ref="fileInput" type="file" accept=".txt,.csv" hidden multiple :disabled="locked || !!parseError"
         @change="importFiles(($event.target as HTMLInputElement).files)">
-      <button v-if="pasted.links.length" type="button" class="button compact ghost" :disabled="locked"
+      <button v-if="pasted?.links.length" type="button" class="button compact ghost" :disabled="locked"
         title="保留本次识别结果，清空输入框" @click="keepPaste"><Plus :size="14" />继续粘贴</button>
       <button type="button" class="button secondary compact" :disabled="locked || !!parseError" @click="fileInput?.click()">
         <LoaderCircle v-if="reading" :size="14" class="spinning" /><FileUp v-else :size="14" />导入文件
@@ -200,19 +208,18 @@ defineExpose({ offerDrop, snapshot })
         <button type="button" class="button compact ghost" :disabled="locked" @click="fileErrors = []">忽略</button>
       </div>
     </div>
-    <div v-if="report.duplicates || report.invalid || report.unsupported || report.overflow || conflictCount"
+    <div v-if="report.duplicates || report.invalid || report.unsupported || conflictCount"
       class="import-counts" role="status">
       <span v-if="report.duplicates">重复 {{ report.duplicates }}</span>
       <span v-if="report.invalid">无效 {{ report.invalid }}</span>
       <span v-if="report.unsupported">不支持 {{ report.unsupported }}</span>
-      <span v-if="report.overflow">超出上限 {{ report.overflow }}</span>
       <span v-if="conflictCount">提取码冲突 {{ conflictCount }}</span>
     </div>
     <div v-if="rows.length" class="parsed-summary">
       <label class="check-label">
         <input type="checkbox" aria-label="全选链接" :checked="selected.length === rows.length"
           :indeterminate="!!selected.length && selected.length < rows.length" :disabled="locked" @change="toggleAll">
-        已选 {{ selected.length }} / {{ rows.length }} 条
+        已选 {{ selected.length }} 条
       </label>
       <span>提取码</span>
     </div>

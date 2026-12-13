@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref, shallowRef, watch } from 'vue'
 import {
   AlertCircle,
   ArrowDownToLine,
   CheckCircle2,
   ChevronDown,
+  CircleStop,
   Clock3,
   Copy,
   FolderOpen,
@@ -17,6 +18,7 @@ import {
   Upload,
   X,
 } from 'lucide-vue-next'
+import WorkbenchDialog from './WorkbenchDialog.vue'
 import {
   formatBytes,
   formatDate,
@@ -43,7 +45,8 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   refresh: []
-  clear: []
+  stopAll: [ids: string[]]
+  clear: [ids: string[]]
   retry: [job: Job]
   retryBatch: [batchId: string]
   transfer: []
@@ -120,6 +123,10 @@ const selectedBatch = computed(() => {
   }
 })
 
+watch(() => selectedBatch.value?.id, (id, previous) => {
+  if (!id && previous === batchId.value) batchId.value = ''
+})
+
 const batchJobs = computed(() => selectedBatch.value?.jobs ?? props.jobs.filter(matchesProvider))
 
 const categories = computed(() => (['all', 'upload', 'transfer', 'share'] as const).map(value => ({
@@ -153,9 +160,15 @@ const filteredJobs = computed(() =>
     .sort((a, b) => timestamp(b.createdAt) - timestamp(a.createdAt)),
 )
 
-const hasFinished = computed(() => props.jobs.some(job => !isActiveJob(job)))
-// Clear is global and batch retry accepts only a batch ID, not a provider.
-const hiddenFinished = computed(() => props.jobs.some(job => !matchesProvider(job) && !isActiveJob(job)))
+const activeJobs = computed(() => filteredJobs.value.filter(isActiveJob))
+const clearableJobs = computed(() => filteredJobs.value.filter(job => job.status === 'completed' || hasException(job)))
+const clearSnapshot = shallowRef<string[]>([])
+
+function confirmClear() {
+  if (!clearSnapshot.value.length || props.pending.has('clear-jobs')) return
+  emit('clear', clearSnapshot.value)
+  clearSnapshot.value = []
+}
 
 function accountName(id: string) {
   return props.accounts.find(account => account.id === id)?.name || '已退出账号'
@@ -195,7 +208,9 @@ function errorText(job: Job) {
     <header class="view-header">
       <div class="view-heading">
         <h1>传输任务</h1>
-        <span class="count-pill">{{ jobs.length }}</span>
+        <span class="count-pill" :title="`当前显示 ${filteredJobs.length} 项，共 ${jobs.length} 项`">
+          {{ filteredJobs.length === jobs.length ? jobs.length : `${filteredJobs.length}/${jobs.length}` }}
+        </span>
       </div>
       <div class="view-header-actions">
         <button v-if="canTransfer" type="button" class="button primary compact" @click="emit('transfer')">
@@ -205,12 +220,22 @@ function errorText(job: Job) {
         <button
           type="button"
           class="button secondary compact"
-          :title="hiddenFinished ? '请先选择「全部网盘」再清理所有已结束任务' : '清理所有网盘、所有批次的已结束任务'"
-          :disabled="!hasFinished || hiddenFinished || pending.has('clear-jobs')"
-          @click="emit('clear')"
+          :title="`停止当前筛选中的 ${activeJobs.length} 个进行中任务（含排队）`"
+          :disabled="!activeJobs.length || pending.has('stop-jobs')"
+          @click="emit('stopAll', activeJobs.map(job => job.id))"
+        >
+          <CircleStop :size="14" />
+          <span>全部停止</span>
+        </button>
+        <button
+          type="button"
+          class="button secondary compact"
+          :title="`清除当前筛选中的 ${clearableJobs.length} 条已结束记录`"
+          :disabled="!clearableJobs.length || pending.has('clear-jobs')"
+          @click="clearSnapshot = clearableJobs.map(job => job.id)"
         >
           <Trash2 :size="14" />
-          <span>清理已结束</span>
+          <span>清除记录</span>
         </button>
         <button
           type="button"
@@ -410,6 +435,23 @@ function errorText(job: Job) {
         </article>
       </div>
     </div>
+
+    <WorkbenchDialog v-if="clearSnapshot.length" title="清除记录" @close="clearSnapshot = []">
+      <div class="dialog-body">
+        <div class="confirmation-row">
+          <span class="confirmation-symbol"><Trash2 :size="20" /></span>
+          <p class="confirmation-name">确定清除 {{ clearSnapshot.length }} 条已结束任务记录？</p>
+        </div>
+        <p>仅清除当前筛选范围内的记录，不会删除文件或分享。</p>
+      </div>
+      <footer class="dialog-footer">
+        <button type="button" class="button secondary" autofocus @click="clearSnapshot = []">取消</button>
+        <button type="button" class="button danger" :disabled="pending.has('clear-jobs')" @click="confirmClear">
+          <Trash2 :size="15" />
+          <span>确认清除</span>
+        </button>
+      </footer>
+    </WorkbenchDialog>
   </section>
 </template>
 

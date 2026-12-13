@@ -29,12 +29,12 @@ const MAX_ANCESTORS = 64;
 const MAX_TASK_POLLS = 8;
 const TIMEOUT = 15000;
 const FEATURES = Object.freeze({
-  list: true, search: false, createFolder: true, rename: true, move: true, remove: true,
-  upload: true, share: false, transfer: true, shareStats: false,
+  list: true, search: true, createFolder: true, rename: true, move: true, remove: true,
+  upload: true, share: true, transfer: true, shareStats: true,
 });
 const CAPABILITIES = Object.freeze({
-  passwordModes: Object.freeze([]), expireDays: Object.freeze([]),
-  source: `Mobile share creation is not implemented. File/profile evidence: ${WEBSITE_BUNDLE}; ${OPENLIST}driver.go`,
+  passwordModes: Object.freeze(['random']), expireDays: Object.freeze([0, 1, 7]),
+  source: `中国移动云盘个人盘加密分享：${FILES_BUNDLE}`,
 });
 // shareweb 2c3c.d/e and a06d: getOutLinkGeneral, getOutLinkInfoV6 and
 // confirmMoveFile (module 3 selects paths, not coID/caID). In /w/, 1891.e
@@ -43,6 +43,7 @@ const CAPABILITIES = Object.freeze({
 // shareCodes: openDir and downloadSingleFile use the V6 path, not caID/coID.
 // /w/ 2934.f (moduleType 3) uses dlFromOutLinkV3 with da71.d (caller: web).
 const EVIDENCE = Object.freeze({ website: WEBSITE_BUNDLE, files: FILES_BUNDLE, upload: UPLOAD_BUNDLE, protocol: `${OPENLIST}util.go`,
+  ownerShares: 'https://yun.139.com/w/static/js/chunk-1c1dafd0.14b33500.js',
   shares: 'https://yun.139.com/shareweb/static/js/app.5a6773a5.js',
   shareCodes: 'https://yun.139.com/shareweb/static/js/chunk-8341b42a.d7832abf.js' });
 const LOGIN_CODES = new Set(['401', '1809111401', '200000401', '200000413', '1909011501', '200050432',
@@ -63,10 +64,14 @@ function failure(code, details = {}) {
     MOBILE_PAGINATION_ERROR: 'The Mobile listing did not advance consistently; refresh before retrying.',
     MOBILE_DIRECTORY_UNAVAILABLE: 'The Mobile directory could not be resolved to a real folder and path.',
     MOBILE_SHARE_CODE: '移动云盘提取码缺失或不正确，请核对后再试',
+    MOBILE_SHARE_UNCONFIRMED: '移动云盘未返回完整的分享链接和提取码，请在网页版「发出的分享」核对',
+    MOBILE_SHARE_MISMATCH: '移动云盘分享与文件不匹配，请刷新文件列表后重新选择',
+    MOBILE_SEARCH_INVALID: '移动云盘搜索词限 1 至 20 个字符，不能包含双引号',
+    MOBILE_SEARCH_FAILED: '移动云盘未返回有效的搜索结果，请在个人盘刷新后重试',
+    MOBILE_SHARE_HISTORY: '移动云盘分享记录读取失败，请检查个人盘登录状态',
     MOBILE_SHARE_INCOMPLETE: '请确认移动云盘分享清单完整，且包含 1 至 200 项',
     MOBILE_DOWNLOAD_LIMIT: '移动云盘分享超过读取上限（700 项、100 页或 64 层目录），请缩小分享范围',
     MOBILE_DOWNLOAD_DENIED: '移动云盘未提供可用的下载地址，请在官网确认分享有效且允许下载',
-    MOBILE_DOWNLOAD_EXTERNAL: '移动云盘仅支持从外部个人分享链接下载',
     MOBILE_NAME_CONFLICT: '移动云盘目标目录有同名文件，请改选目录',
     MOBILE_TASK_PENDING: '移动云盘任务仍在运行，请先核对目标目录',
     MOBILE_TASK_FAILED: '移动云盘任务失败或只完成了部分操作，请在官网核对',
@@ -126,7 +131,7 @@ function shareLink(url, code) {
   // Only the ID and case-preserved extraction code go to the page, never a
   // URL supplied by the caller. The shareweb router also accepts &<code>.
   const route = typeof url === 'string' && url.length <= 4096 &&
-    /^https:\/\/(?:yun\.139\.com\/(?:shareweb\/#\/w\/i\/|w\/#\/share\/)|(?:caiyun|yun)\.139\.com\/m\/i\?)([A-Za-z0-9_-]{1,256})\/?(?:[?&](?:(?:code|pwd|passwd)=)?([A-Za-z0-9]{4}))?$/.exec(url);
+    /^https:\/\/(?:yun\.139\.com\/(?:shareweb\/#\/w\/i\/|w\/#\/share\/)|(?:caiyun|yun)\.139\.com\/(?:m\/i\?|w\/r\?linkID=|w\/#\/i\?linkID=))([A-Za-z0-9_-]{1,256})\/?(?:[?&](?:(?:code|pwd|passwd)=)?([A-Za-z0-9]{4}))?$/.exec(url);
   if (!route) throw new TypeError('请使用中国移动云盘的个人分享链接');
   if (typeof code !== 'string' || (code && !/^[A-Za-z0-9]{4}$/.test(code)) || (route[2] && code && route[2] !== code)) {
     throw failure('MOBILE_SHARE_CODE');
@@ -200,6 +205,22 @@ async function websiteCall(input) {
       const quota = load('3f52')?.h;
       if (typeof quota !== 'function') return error('MOBILE_WEBSITE_UNSUPPORTED');
       payload = await quota({ userDomainId: remoteUserId });
+    } else if (input.operation === 'search') {
+      // The official fileSearch wrapper translates a root query into PDS /SearchFile.
+      const search = load('3f52')?.b;
+      if (typeof search !== 'function') return error('MOBILE_WEBSITE_UNSUPPORTED');
+      payload = await search(input.body);
+    } else if (input.operation === 'shareCreate') {
+      const share = load('3f52')?.a;
+      if (typeof share !== 'function') return error('MOBILE_WEBSITE_UNSUPPORTED');
+      input.body.getOutLinkReq.userDomainId = remoteUserId;
+      payload = await share(input.body);
+    } else if (input.operation === 'shareHistory') {
+      // /w/#/share, module cbc8: qryType 1 is the current user's outgoing list.
+      const client = load('4279')?.a;
+      if (typeof client !== 'function') return error('MOBILE_WEBSITE_UNSUPPORTED');
+      payload = await client({ url: '/orchestration/personalCloud-rebuild/outlink/v1.0/getOutLinkList',
+        method: 'POST', timeout: input.timeout, headers: { caller: 'web' }, data: input.body });
     } else if (input.operation.startsWith('share')) {
       const paths = { shareGeneral: 'IOutLink/getOutLinkGeneral', shareList: 'IOutLink/getOutLinkInfoV6',
         shareDownload: 'IOutLink/dlFromOutLinkV3',
@@ -243,6 +264,7 @@ async function websiteCall(input) {
       payload = await client({ url: base.href + paths[input.operation], method: 'POST', timeout: input.timeout,
         headers: {}, data: input.body });
     }
+    if (store.state.auth.userDomainId !== remoteUserId) return error('MOBILE_ACCOUNT_MISMATCH');
     // Copy only business fields. Never return an Axios response/config, headers,
     // arbitrary service objects, user profile containers, or exception text.
     const result = fields(payload, ['success', 'code', 'status', 'statusCode', 'mcsCode']);
@@ -258,6 +280,21 @@ async function websiteCall(input) {
       result.hasProfile = !!data?.userProfileInfo && typeof data.userProfileInfo === 'object';
     } else if (input.operation === 'quota') {
       result.data = fields(data, ['diskSize', 'freeDiskSize']);
+    } else if (input.operation === 'search') {
+      result.data = data && { ...fields(data, ['count', 'total']), rows: boundedRows(data.rows, item => fields(item,
+        ['contID', 'contName', 'contSize', 'catalogID', 'catalogName', 'parentCatalogID', 'updTm', 'path', 'pathName']), 100) };
+    } else if (input.operation === 'shareCreate') {
+      const rows = data?.getOutLinkResSet;
+      if (Array.isArray(rows) && rows.length === 1) result.data = fields(rows[0], ['linkID', 'linkUrl', 'passwd', 'expireTime']);
+    } else if (input.operation === 'shareHistory') {
+      const history = data?.getOutLinkLstRes;
+      const wanted = new Set(input.wanted);
+      const records = history?.outLinks;
+      if (Array.isArray(records) && records.length <= 100) {
+        result.data = { ...fields(history, ['count']), length: records.length,
+          items: records.filter(item => wanted.has(String(item?.linkID))).map(item => fields(item,
+            ['linkID', 'isOutLinkInvalid', 'expireTime', 'dlTimes', 'svTimes', 'brwTimes'])) };
+      }
     } else if (input.operation === 'shareGeneral') {
       result.data = fields(data, ['isPasswd']);
       result.remoteUserId = remoteUserId;
@@ -306,12 +343,8 @@ async function websiteCall(input) {
  * source in this account's https://yun.139.com/w/ main world. Otherwise the
  * adapter uses webContents.executeJavaScript(source, false) directly.
  * No session.fetch transport or observation of encrypted wire bodies is needed.
- * Keep the existing profiles/mobile/web-mobile session; host/main/UI registration
- * and permission/navigation allowlists belong to the parent implementation.
  * Only PDS personal files are enabled. Uploads use the host's existing CDP input
  * injection, with navigationSnapshot checking the website uploader's destination.
- * Personal share transfers use the same signed-in PDS page. Search, legacy/
- * family/group/safebox files and share creation remain unsupported.
  */
 function createAdapter(context) {
   const { account, webContents, transport, session } = context || {};
@@ -324,13 +357,13 @@ function createAdapter(context) {
   if (!execute) throw new TypeError('Mobile adapter requires transport.execute or webContents.executeJavaScript.');
   const knownDirectories = new Map([['/', ROOT]]);
 
-  async function call(operation, body, expectedUserId = account.remoteUserId, signal) {
+  async function call(operation, body, expectedUserId = account.remoteUserId, signal, wanted) {
     signal?.throwIfAborted();
-    const write = ['create', 'rename', 'move', 'remove', 'shareSave'].includes(operation);
+    const write = ['create', 'rename', 'move', 'remove', 'shareSave', 'shareCreate'].includes(operation);
     let timer, abort;
     let payload;
     try {
-      const input = { bundle: WEBSITE_BUNDLE, operation, body, timeout: TIMEOUT,
+      const input = { bundle: WEBSITE_BUNDLE, operation, body, timeout: TIMEOUT, wanted,
         ...(expectedUserId ? { expectedUserId } : {}) };
       payload = await Promise.race([
         execute(`(${websiteCall.toString()})(${JSON.stringify(input)})`),
@@ -365,7 +398,7 @@ function createAdapter(context) {
     if (operation.startsWith('share') && codes.includes('9188')) throw failure('MOBILE_SHARE_CODE');
     // IOutLink uses a top-level resultCode. Batch creation uses code; the
     // detail endpoint also accepts a successful top-level resultCode.
-    const resultCode = operation === 'shareDownload' ? payload?.shareCode ?? payload?.code
+    const resultCode = ['shareDownload','shareCreate','shareHistory'].includes(operation) ? payload?.shareCode ?? payload?.code ?? payload?.resultCode
       : ['shareGeneral', 'shareList'].includes(operation) ? payload?.shareCode
       : operation === 'shareTask' ? payload?.code ?? payload?.shareCode : payload?.code;
     if (!object(payload) || payload.success !== true || !['0000', '0', 0].includes(resultCode)
@@ -435,7 +468,7 @@ function createAdapter(context) {
 
   async function resolveDirectory(value, ancestors = new Set(), transferUser) {
     const key = fileId(value);
-    if (!key || ancestors.has(key) || ancestors.size >= MAX_ANCESTORS || (transferUser && key === '/sbox')) {
+    if (!key || ancestors.has(key) || ancestors.size >= MAX_ANCESTORS || key === '/sbox') {
       throw failure('MOBILE_DIRECTORY_UNAVAILABLE');
     }
     // Transfers recheck the selected ID's real ancestry, even for cached folders.
@@ -445,6 +478,39 @@ function createAdapter(context) {
     if (data.fileId !== key || data.type !== 'folder' || !fileId(data.parentFileId) || !validName(data.name)) throw failure('MOBILE_DIRECTORY_UNAVAILABLE');
     const parent = await resolveDirectory(data.parentFileId, ancestors, transferUser);
     return remember({ id: key, name: data.name, path: join(parent.path, data.name) });
+  }
+
+  async function search(query, { limit = PAGE_SIZE } = {}) {
+    const keyword = typeof query === 'string' ? query.trim() : '';
+    if (!keyword || keyword.length > 20 || /["\u0000-\u001f]/.test(keyword) || !Number.isSafeInteger(limit) || limit < 1) {
+      throw failure('MOBILE_SEARCH_INVALID');
+    }
+    const entries = new Map();
+    for (let offset = 0; offset < MAX_PAGES * PAGE_SIZE; offset += PAGE_SIZE) {
+      const { data } = await call('search', {
+        conditions: `search_name:"${keyword}" and path:"/"`,
+        showInfo: { startNum: offset + 1, stopNum: offset + PAGE_SIZE, sortInfos: [] },
+      });
+      if (!Array.isArray(data.rows)) throw failure('MOBILE_SEARCH_FAILED');
+      const total = uint(data.total);
+      const end = offset + data.rows.length;
+      for (const row of data.rows) {
+        if (!row || Boolean(row.contID) === Boolean(row.catalogID)) throw failure('MOBILE_SEARCH_FAILED');
+        const key = fileId(row.contID || row.catalogID, false);
+        if (!key || entries.has(key)) throw failure('MOBILE_PAGINATION_ERROR');
+        if (key === '/sbox' || row.parentCatalogID === '/sbox' || /^\/sbox(?:\/|$)/.test(row.path)) continue;
+        if (entries.size === limit) return { entries: [...entries.values()], complete: false };
+        // Search uses the root alias, whereas /file/get expects a PDS folder ID.
+        const parent = /^root:?\/?$/i.test(row.parentCatalogID) ? ROOT : await resolveDirectory(row.parentCatalogID);
+        entries.set(key, entryFrom({ fileId: key, parentFileId: parent.id, type: row.contID ? 'file' : 'folder',
+          name: row.contID ? row.contName : row.catalogName, size: row.contSize, updatedAt: row.updTm }, parent));
+      }
+      if (data.rows.length < PAGE_SIZE || (total !== null && end >= total)) {
+        return { entries: [...entries.values()], complete: total === null || end >= total };
+      }
+      if (entries.size === limit) break;
+    }
+    return { entries: [...entries.values()], complete: false };
   }
 
   async function pageDirectory(state) {
@@ -619,6 +685,86 @@ function createAdapter(context) {
     return { removed: entries.length };
   }
 
+  function expiry(value) {
+    if (typeof value !== 'string' || !value) return;
+    const date = value.replace(/^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/, '$1-$2-$3T$4:$5:$6+08:00');
+    const time = Date.parse(date);
+    if (Number.isFinite(time)) return new Date(time).toISOString();
+  }
+
+  async function createShare(value, options = {}) {
+    const [entry] = owned([value]);
+    if (options.passwordMode !== 'random' || !CAPABILITIES.expireDays.includes(options.expireDays)) {
+      throw new TypeError('移动云盘由官网生成随机提取码，有效期为永久、1 天或 7 天');
+    }
+    if (entry.id === '/sbox' || entry.parentId === '/sbox') throw failure('MOBILE_SHARE_MISMATCH');
+    const { data: current } = await call('get', { fileId: entry.id });
+    if (current.fileId !== entry.id || current.parentFileId !== entry.parentId || current.name !== entry.name ||
+        current.type !== (entry.isDirectory ? 'folder' : 'file') || (!entry.isDirectory && uint(current.size) !== entry.size)) {
+      throw failure('MOBILE_SHARE_MISMATCH');
+    }
+    // mCloud handleConfigShare / handleShare: personal, encrypted, no code in URL.
+    const request = { linkType: 0, subLinkType: 0, encrypt: 1, pubType: 1, dedicatedName: entry.name,
+      coIDLst: { item: entry.isDirectory ? [] : [entry.id] }, caIDLst: { item: entry.isDirectory ? [entry.id] : [] },
+      periodUnit: 1, ...(options.expireDays ? { period: options.expireDays } : {}), viewerLst: {},
+      passwdAutoFill: 0, extInfo: { isWatermark: 0, shareChannel: '3001' } };
+    const { data } = await call('shareCreate', { getOutLinkReq: request });
+    return confirmWrite(async () => {
+      const remoteShareId = id(data.linkID, false), code = data.passwd;
+      if (!remoteShareId || typeof code !== 'string' || !/^[A-Za-z0-9]{4}$/.test(code)) throw failure('MOBILE_SHARE_UNCONFIRMED');
+      let link;
+      try { link = shareLink(data.linkUrl, code); } catch { throw failure('MOBILE_SHARE_UNCONFIRMED'); }
+      if (link.linkID !== remoteShareId) throw failure('MOBILE_SHARE_UNCONFIRMED');
+      let expiresAt = expiry(data.expireTime);
+      if (options.expireDays && !expiresAt) {
+        const [saved] = await ownShares([remoteShareId]).catch(() => []);
+        expiresAt = expiry(saved?.expireTime);
+      }
+      return { remoteShareId, url: data.linkUrl, code, ...(expiresAt ? { expiresAt } : {}) };
+    });
+  }
+
+  async function ownShares(remoteShareIds) {
+    if (!Array.isArray(remoteShareIds) || remoteShareIds.some(key => typeof key !== 'string' || !id(key, false))) {
+      throw failure('MOBILE_SHARE_HISTORY');
+    }
+    const wanted = new Set(remoteShareIds), found = [];
+    for (let offset = 0; offset < 5 * PAGE_SIZE && wanted.size; offset += PAGE_SIZE) {
+      const { data } = await call('shareHistory', { getOutLinkLstReq: {
+        needSetAccount: true, srt: 1, srtDr: 0, bNum: offset + 1, eNum: offset + PAGE_SIZE, qryType: 1,
+      } }, account.remoteUserId, undefined, [...wanted]);
+      if (!Array.isArray(data.items)) throw failure('MOBILE_SHARE_HISTORY');
+      for (const record of data.items) {
+        const remoteShareId = id(record.linkID, false);
+        if (wanted.delete(remoteShareId)) found.push({ ...record, remoteShareId });
+      }
+      if (data.length < PAGE_SIZE || (uint(data.count) !== null && offset + data.length >= uint(data.count))) break;
+    }
+    return found;
+  }
+
+  async function shareStats(remoteShareIds) {
+    const rows = [];
+    for (const item of await ownShares(remoteShareIds)) {
+      const stats = {};
+      for (const [key, raw] of [['downloads', item.dlTimes], ['saves', item.svTimes], ['views', item.brwTimes]]) {
+        const count = uint(raw);
+        if (count !== null) stats[key] = count;
+      }
+      if (Object.keys(stats).length) rows.push({ remoteShareId: item.remoteShareId, ...stats });
+    }
+    return rows;
+  }
+
+  async function checkShare(share) {
+    if (share?.provider !== 'mobile' || share.accountId !== account.id) throw failure('MOBILE_ACCOUNT_MISMATCH');
+    const [row] = await ownShares([share.remoteShareId]);
+    const expiresAt = expiry(row?.expireTime) || share.expiresAt;
+    const status = Date.parse(expiresAt) <= Date.now() ? 'expired' : uint(row?.isOutLinkInvalid) === 1 ? 'revoked'
+      : uint(row?.isOutLinkInvalid) === 0 ? 'active' : 'unknown';
+    return { status, checkedAt: new Date().toISOString() };
+  }
+
   async function shareAccess(linkID, passwd, signal) {
     const general = await call('shareGeneral', { getOutLinkGeneralReq: { linkID, isPasswd: 1 } }, account.remoteUserId, signal);
     const user = id(general.remoteUserId, false);
@@ -665,7 +811,7 @@ function createAdapter(context) {
 
   function downloadError(error, signal) {
     signal?.throwIfAborted();
-    if (['MOBILE_SHARE_CODE', 'MOBILE_DOWNLOAD_LIMIT', 'MOBILE_DOWNLOAD_DENIED'].includes(error.code)) return error;
+    if (['MOBILE_SHARE_CODE', 'MOBILE_SHARE_MISMATCH', 'MOBILE_DOWNLOAD_LIMIT', 'MOBILE_DOWNLOAD_DENIED'].includes(error.code)) return error;
     const messages = {
       MOBILE_LOGIN_REQUIRED: '请先在官网登录移动云盘',
       MOBILE_PAGE_REQUIRED: '请先打开移动云盘官网的个人云盘页面',
@@ -694,8 +840,14 @@ function createAdapter(context) {
 
   async function resolveDownload({ url, code = '', ownedEntry, ownedShare, signal } = {}) {
     signal?.throwIfAborted();
-    if (ownedEntry || ownedShare) throw failure('MOBILE_DOWNLOAD_EXTERNAL');
     const { linkID, passwd } = shareLink(url, code);
+    if (ownedEntry || ownedShare) {
+      if (!ownedEntry || !ownedShare) throw failure('MOBILE_SHARE_MISMATCH');
+      const [entry] = owned([ownedEntry]);
+      if (ownedShare?.provider !== 'mobile' || ownedShare.accountId !== account.id || ownedShare.remoteId !== entry.id ||
+          ownedShare.status !== 'active' || Date.parse(ownedShare.expiresAt) <= Date.now() ||
+          shareLink(ownedShare.url, ownedShare.code).linkID !== linkID || ownedShare.code !== passwd) throw failure('MOBILE_SHARE_MISMATCH');
+    }
     if (typeof session?.fetch !== 'function') throw downloadError(failure('MOBILE_PAGE_REQUIRED'), signal);
     const ids = new Set(), paths = new Set();
     let pages = 0;
@@ -730,7 +882,12 @@ function createAdapter(context) {
 
     try {
       const { user } = await shareAccess(linkID, passwd, signal);
-      return await listFolder(user, 'root', 0);
+      const nodes = await listFolder(user, 'root', 0);
+      if (ownedEntry && (nodes.length !== 1 || nodes[0].id !== ownedEntry.id || nodes[0].name !== ownedEntry.name ||
+          nodes[0].isDirectory !== ownedEntry.isDirectory || (!ownedEntry.isDirectory && nodes[0].size !== ownedEntry.size))) {
+        throw failure('MOBILE_SHARE_MISMATCH');
+      }
+      return nodes;
     } catch (error) { throw downloadError(error, signal); }
   }
 
@@ -803,8 +960,7 @@ function createAdapter(context) {
   return {
     homeUrl: HOME_URL, rootDirectory: ROOT, directoryUrl, features: FEATURES, capabilities: CAPABILITIES, evidence: EVIDENCE,
     inspect, inspectIdentity, quota, currentDirectory, navigateDirectory, navigationSnapshot, list, createFolder, rename, move, remove, locate,
-    search: unsupported, selection: unsupported, createShare: unsupported, checkShare: unsupported,
-    transferShare, resolveDownload, shareStats: unsupported,
+    search, selection: unsupported, createShare, checkShare, transferShare, resolveDownload, shareStats,
     uploadInputSelector() { return UPLOAD_SELECTOR; },
   };
 }
