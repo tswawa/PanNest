@@ -1,0 +1,15 @@
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const appDir = path.resolve(__dirname, '..');
+const root = path.resolve(appDir, '..');
+const env = { ...process.env };
+delete env.ELECTRON_RUN_AS_NODE;
+if (!env.DUAL_DRIVE_HOME) env.DUAL_DRIVE_HOME = root;
+if (process.argv.includes('--dev')) env.PANEL_DEV_URL = 'http://127.0.0.1:5178';
+for (const key of ['TEMP', 'TMP']) env[key] = path.join(root, 'tmp');
+fs.mkdirSync(env.TEMP, { recursive: true });
+const electron = require('electron');
+const child = spawn(electron, [appDir], { cwd: appDir, env, stdio: 'inherit', windowsHide: false });
+child.on('error', error => { console.error(error.message); process.exitCode = 1; });
+child.on('close', code => { process.exitCode = code || 0; });

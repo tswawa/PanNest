@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="512" height="512">
+  <title>PanNest</title>
+  <defs>
+    <linearGradient id="sky" x1="30" y1="0" x2="95" y2="128" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#2b9dff"/><stop offset=".58" stop-color="#176ff5"/><stop offset="1" stop-color="#164ee1"/>
+    </linearGradient>
+    <linearGradient id="fold" x1="20" y1="74" x2="108" y2="74" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#8ff6f4"/><stop offset="1" stop-color="#6ed7ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#sky)"/>
+  <path fill="#fff" d="M22 55a17 17 0 0 1 17-17 26 26 0 0 1 50 2 17 17 0 0 1 17 15L70 71a15 15 0 0 1-12 0Z"/>
+  <path fill="url(#fold)" d="M21 63l34 15a22 22 0 0 0 18 0l34-15v5a11 11 0 0 1-6.6 10L73 90a22 22 0 0 1-18 0L27.6 78A11 11 0 0 1 21 68Z"/>
+  <path fill="#fff" d="M26 85l27 12a27 27 0 0 0 22 0l27-12v2a14 14 0 0 1-8.4 12.8L74 108a26 26 0 0 1-20 0l-19.6-8.2A14 14 0 0 1 26 87Z"/>
+</svg>

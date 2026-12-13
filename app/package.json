@@ -1,0 +1,67 @@
+{
+  "name": "pannest",
+  "version": "0.3.5",
+  "homepage": "https://github.com/tswawa/PanNest",
+  "private": true,
+  "type": "module",
+  "description": "网盘管理工作台，支持多平台、多账号统一管理，集文件管理、批量上传、批量转存、分享管理与数据统计于一体。",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5178",
+    "build": "vue-tsc --noEmit && vite build",
+    "desktop": "node scripts/desktop.cjs",
+    "desktop:dev": "node scripts/desktop.cjs --dev",
+    "test": "node --test tests/*.test.cjs",
+    "package": "npm run build && node scripts/package.cjs",
+    "package:zip": "npm run build && node scripts/package.cjs --zip-only"
+  },
+  "dependencies": {
+    "csv-parse": "^6.2.1",
+    "lucide-vue-next": "^0.577.0",
+    "sql.js": "^1.14.1",
+    "vue": "3.5.46"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "latest",
+    "electron": "45.5.0",
+    "electron-builder": "latest",
+    "marked": "18.4.1",
+    "playwright": "^1.65.1",
+    "typescript": "latest",
+    "vite": "8.4.0",
+    "vue-tsc": "latest"
+  },
+  "build": {
+    "electronDist": "node_modules/electron/dist",
+    "executableName": "PanNest",
+    "appId": "local.pannest.desktop",
+    "productName": "PanNest",
+    "directories": {
+      "output": "../release"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "extraFiles": [
+      {
+        "from": "../README.md",
+        "to": "README.md"
+      },
+      {
+        "from": "../docs/screenshots",
+        "to": "docs/screenshots",
+        "filter": ["files.png", "accounts.png", "transfer.png", "tasks.png", "library.png"]
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/sql.js/dist/sql-wasm.wasm"
+    ],
+    "win": {
+      "target": "dir",
+      "icon": "build/pannest.ico",
+      "signExecutable": false
+    }
+  }
+}
