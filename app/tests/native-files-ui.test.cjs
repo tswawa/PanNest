@@ -347,15 +347,15 @@ test('book opens the offline README with local screenshots, navigation and zoom,
   await expect(guide).toBeVisible();
   await expect(article.locator('h1')).toHaveText('PanNest');
   await expect(article.getByRole('link', { name: url })).toHaveAttribute('href', url);
-  await expect(article.getByRole('link', { name: /下载 Windows/ })).toHaveAttribute('href', url + '/releases/latest');
+  await expect(article.getByRole('link', { name: 'Releases' })).toHaveAttribute('href', url + '/releases/latest');
   await expect(article.locator('h1 img')).toHaveJSProperty('naturalWidth', 512);
-  await expect(article.locator('table tbody tr')).toHaveCount(5);
+  await expect(article.locator('table tbody tr')).toHaveCount(4);
   const screenshots = article.locator('.guide-image img');
   await expect(screenshots).toHaveCount(5);
   await expect.poll(() => screenshots.evaluateAll(nodes => nodes.every(img => img.complete && img.naturalWidth > 600))).toBe(true);
   await nav.getByRole('button', { name: '链接转存' }).click();
   await expect(article.getByRole('heading', { name: '链接转存' })).toBeInViewport();
-  await article.getByRole('img', {name:/跨网盘账号转存/}).click();
+  await article.getByRole('img', {name:/为不同账号选择转存目录/}).click();
   await expect(page.getByRole('dialog',{name:'查看大图'})).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(guide).toBeVisible();

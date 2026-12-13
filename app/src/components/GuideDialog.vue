@@ -99,7 +99,10 @@ article :deep(p), article :deep(ul), article :deep(ol), article :deep(pre) { mar
 article :deep(ul), article :deep(ol) { padding-left: 22px; }
 article :deep(ul) { list-style: disc; }
 article :deep(ol) { list-style: decimal; }
-article :deep(table) { display: block; overflow-x: auto; margin: 12px 0; border-collapse: collapse; white-space: nowrap; font-size: 13px; }
+article :deep(table) { width: 100%; margin: 12px 0; border-collapse: collapse; font-size: 13px; }
+article :deep(table:has(.guide-image)) { table-layout: fixed; }
+article :deep(table:not(:has(.guide-image)) td:first-child) { width: 27%; }
+article :deep(table:has(.guide-image) td) { padding: 2px; }
 article :deep(th), article :deep(td) { padding: 6px 10px; border: 1px solid var(--border); }
 article :deep(th) { background: var(--surface-subtle); font-weight: 600; }
 article :deep(li + li) { margin-top: 6px; }
