@@ -85,3 +85,22 @@ PanNest 采用 MIT 许可证。Copyright © 2026 tswawa.
 - 项目地址：[https://github.com/tswawa/PanNest](https://github.com/tswawa/PanNest)
 - 问题反馈：[GitHub Issues](https://github.com/tswawa/PanNest/issues)
 - QQ 电子商务交流群：**1125134674**，互相交流学习。
+
+## 🧋 支持项目
+
+如果这个项目对你有所帮助，欢迎请作者喝杯奶茶。
+
+付款时请备注项目名。想在下方的致谢名单里留名，可以顺手写上昵称。
+
+<p>
+  <img src="docs/support/wechat.png" alt="微信支付二维码" width="168">
+  <img src="docs/support/alipay.png" alt="支付宝二维码" width="168">
+</p>
+
+<details>
+<summary>❤️ 致谢名单</summary>
+
+| 日期 | 昵称 | 赞赏金额 |
+| :---: | :---: | :---: |
+
+</details>
