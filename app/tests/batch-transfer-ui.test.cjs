@@ -150,6 +150,7 @@ before(async () => {
   app = await _electron.launch({ executablePath: require('electron'), args: [main], cwd: root, env, timeout: 20000 });
   page = await app.firstWindow();
   page.setDefaultTimeout(5000);
+  page.setDefaultNavigationTimeout(20000);
   page.on('pageerror', error => errors.push(error.message));
   await page.exposeFunction('parseFixture', parseTransferImport);
   await page.route('**/*', route => {

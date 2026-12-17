@@ -2,6 +2,11 @@ name: Build macOS
 
 on:
   workflow_dispatch:
+    inputs:
+      stage_draft:
+        description: Attach verified installers to a new draft release
+        type: boolean
+        default: false
   push:
     branches: [build/macos]
 
@@ -51,7 +56,7 @@ jobs:
           (cd release && shasum -a 256 -c *-mac-${{ matrix.arch }}.dmg.sha256)
       - name: Check Command selection, TXT import and transfer controls
         run: >-
-          node --test --test-reporter=spec
+          node --test --test-concurrency=1 --test-reporter=spec
           --test-name-pattern='Command click|book opens|all five first-start|mixed cross TXT imports|job stop all|job provider and batch intersection|single cards keep direct copy'
           app/tests/{native-files-ui,batch-transfer-ui,compact-views-ui}.test.cjs
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -63,3 +68,36 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 5
+
+  draft:
+    name: Stage verified disk images
+    needs: mac
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.stage_draft) ||
+      (github.event_name == 'push' && contains(github.event.head_commit.message, '[stage-dmg]'))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: PanNest-mac-*
+          merge-multiple: true
+          path: images
+      - name: Validate both hashes and create draft
+        working-directory: images
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(gh api "repos/$GITHUB_REPOSITORY/contents/app/package.json?ref=$GITHUB_SHA" --jq .content | base64 -d | jq -r .version)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          assets=()
+          for arch in arm64 x64; do
+            image="PanNest-$version-mac-$arch.dmg"
+            sha256sum "$image" | diff - "$image.sha256"
+            assets+=("$image" "$image.sha256")
+          done
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --draft --target "$GITHUB_SHA" \
+            --title "PanNest $version" --notes "macOS" "${assets[@]}"

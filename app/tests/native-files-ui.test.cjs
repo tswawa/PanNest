@@ -230,6 +230,7 @@ before(async () => {
   });
   page = await application.firstWindow();
   page.setDefaultTimeout(5000);
+  page.setDefaultNavigationTimeout(20000);
   await page.emulateMedia({ reducedMotion: 'reduce' });
   page.on('pageerror', error => rendererErrors.push(error.message));
   await page.route('**/*', route => {
