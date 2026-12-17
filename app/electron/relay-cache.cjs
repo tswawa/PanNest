@@ -7,7 +7,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const { Readable, Transform } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 
-function manifest(nodes) {
+function manifest(nodes, platform = process.platform) {
   let total = 0;
   const seen = new Set();
   function walk(items, level) {
@@ -15,7 +15,12 @@ function manifest(nodes) {
     const names = new Set();
     return items.map(node => {
       const { id, name, size, isDirectory } = node;
-      if (typeof name !== 'string' || !name || name.length > 255 || /[\x5c/:*?"<>|\x00-\x1f]|[. ]$/.test(name) ||
+      if (typeof name !== 'string' || !name || name === '.' || name === '..' || /[\x5c/\x00-\x1f]/.test(name)) {
+        throw Error('分享中含有无效的文件名');
+      }
+      if (platform === 'darwin') {
+        if (Buffer.byteLength(name.normalize('NFC')) > 255) throw Error('分享中的文件名过长');
+      } else if (name.length > 255 || /[:*?"<>|]|[. ]$/.test(name) ||
           /^(con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(name)) throw Error('分享中含有 Windows 不支持的文件名');
       const normalized = name.normalize().toLowerCase();
       if (names.has(normalized)) throw Error('分享中有同名项目，请分开转存');

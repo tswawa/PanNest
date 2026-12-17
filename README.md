@@ -8,10 +8,10 @@
 
 [![Release](https://img.shields.io/github/v/release/tswawa/PanNest?label=release)](https://github.com/tswawa/PanNest/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/tswawa/PanNest/total?label=downloads)](https://github.com/tswawa/PanNest/releases)
-[![Windows x64](https://img.shields.io/badge/Windows-x64-0078d4)](https://github.com/tswawa/PanNest/releases/latest)
+[![Windows 和 macOS](https://img.shields.io/badge/Windows%20%7C%20macOS-0078d4)](https://github.com/tswawa/PanNest/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**[下载 Windows 版](https://github.com/tswawa/PanNest/releases/latest)** · [使用说明](#使用说明) · [问题反馈](https://github.com/tswawa/PanNest/issues)
+**[下载 Windows / macOS 版](https://github.com/tswawa/PanNest/releases/latest)** · [使用说明](#使用说明) · [问题反馈](https://github.com/tswawa/PanNest/issues)
 
 </div>
 
@@ -21,7 +21,14 @@ PanNest 可以把同一批文件传到多个网盘，也可以把分享链接转
 
 ## 使用说明
 
-从 [Releases](https://github.com/tswawa/PanNest/releases/latest) 下载 `PanNest-版本号-win-x64.zip`，解压后双击 `PanNest.exe`。首次打开时扫码登录，其他账号从左下角「账号管理」添加。
+从 [Releases](https://github.com/tswawa/PanNest/releases/latest) 下载对应版本。
+
+- **Windows x64** 下载 `PanNest-版本号-win-x64.zip`，解压后双击 `PanNest.exe`。
+- **Mac** 在「关于本机」里查看芯片。Apple 芯片选 `mac-arm64.dmg`，Intel 处理器选 `mac-x64.dmg`。打开磁盘映像，把 PanNest 拖入「应用程序」。
+
+Mac 版使用本地签名，未经 Apple 公证。如果首次打开时被系统拦截，请核对下载来源和 SHA-256，再按 [Apple 的说明](https://support.apple.com/zh-cn/102445) 操作。
+
+首次打开时扫码登录，其他账号从左下角「账号管理」添加。Mac 版的数据保存在 `~/Library/Application Support/PanNest/`，可从「文件」菜单打开导出文件夹。
 
 ### 批量上传
 
@@ -66,7 +73,7 @@ PanNest 可以把同一批文件传到多个网盘，也可以把分享链接转
 
 ## 本地开发
 
-Windows x64 · Node.js 24 · Electron · Vue 3 · TypeScript · SQLite
+Windows x64 / macOS · Node.js 24 · Electron · Vue 3 · TypeScript · SQLite
 
 ```sh
 npm --prefix app ci
@@ -74,7 +81,7 @@ npm --prefix app run build
 npm --prefix app run desktop
 ```
 
-打包：`npm --prefix app run package`，输出目录为 `release/`。
+运行 `npm --prefix app run package` 在 `release/` 生成当前系统的安装包。Mac 版按 Node.js 的架构构建，Apple 芯片和 Intel 各有一份 DMG。
 
 ## 许可证
 
@@ -85,6 +92,8 @@ PanNest 采用 MIT 许可证。Copyright © 2026 tswawa.
 - 项目地址：[https://github.com/tswawa/PanNest](https://github.com/tswawa/PanNest)
 - 问题反馈：[GitHub Issues](https://github.com/tswawa/PanNest/issues)
 - QQ 电子商务交流群：**1125134674**，互相交流学习。
+
+<!-- github-only -->
 
 ## 🧋 支持项目
 

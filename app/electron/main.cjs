@@ -1,14 +1,16 @@
 const path = require('node:path');
 const fs = require('node:fs');
 const { randomUUID, randomInt } = require('node:crypto');
-const { app, BrowserWindow, ipcMain, dialog, clipboard, shell } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, clipboard, shell } = require('electron');
+const { dataRoot, localName } = require('./desktop-platform.cjs');
 
-const root = process.env.DUAL_DRIVE_HOME ? path.resolve(process.env.DUAL_DRIVE_HOME) : app.isPackaged ? path.dirname(process.execPath) : path.resolve(__dirname, '../..');
+const root = dataRoot(app, process);
 const paths = Object.fromEntries(['data','profiles','cache','logs','tmp','exports'].map(name => [name, path.join(root,name)]));
 paths.root = root;
 for (const directory of Object.values(paths)) fs.mkdirSync(directory, { recursive:true });
 process.env.TEMP = paths.tmp;
 process.env.TMP = paths.tmp;
+if (process.platform === 'darwin') process.env.TMPDIR = paths.tmp;
 app.setPath('userData', path.join(paths.data,'electron'));
 app.setPath('temp', paths.tmp);
 app.setPath('sessionData', path.join(paths.profiles,'system'));
@@ -150,10 +152,16 @@ function hasGrant(file) {
 }
 function allowedLocalPaths(input) {
   if(!Array.isArray(input)||!input.length)throw new Error('请先选择需要上传的文件或文件夹');
-  return [...new Set(input.map(p=>path.resolve(String(p))))].map(p=>{
+  const identities=new Set();
+  return [...new Set(input.map(p=>path.resolve(String(p))))].filter(p=>{
     if(!hasGrant(p)||!fs.existsSync(p))throw new Error('文件没有选择授权或已被移走，请重新选择');
-    const stat=fs.lstatSync(p);if(stat.isSymbolicLink()||(!stat.isFile()&&!stat.isDirectory()))throw new Error('不支持该文件类型');
-    return p;
+    const stat=fs.lstatSync(p,{bigint:true});if(stat.isSymbolicLink()||(!stat.isFile()&&!stat.isDirectory()))throw new Error('不支持该文件类型');
+    if(process.platform==='darwin' && stat.ino){
+      const key=`${stat.dev}:${stat.ino}:${localName(path.basename(p)).toLowerCase()}`;
+      if(identities.has(key))return false;
+      identities.add(key);
+    }
+    return true;
   });
 }
 async function calculateSize(file) {
@@ -409,9 +417,10 @@ function matchesCopyName(name,baseName,isDirectory) {
 }
 function uploadedEntry(entries,baseName,isDirectory,size,oldIds,responseIds,conflictPolicy) {
   // Responses are account-wide: a previous upload may finish after cancellation.
+  baseName = localName(baseName);
   const candidates=entries.filter(e=>!oldIds.has(String(e.id))&&e.isDirectory===isDirectory&&
-    (isDirectory||e.size===size)&&(e.name===baseName||
-      (conflictPolicy==='keep_both'&&matchesCopyName(e.name,baseName,isDirectory))));
+    (isDirectory||e.size===size)&&(localName(e.name)===baseName||
+      (conflictPolicy==='keep_both'&&matchesCopyName(localName(e.name),baseName,isDirectory))));
   if(candidates.length<=1)return candidates[0];
   const observed=candidates.filter(e=>responseIds.has(String(e.id)));
   return observed.length===1?observed[0]:undefined;
@@ -442,7 +451,7 @@ async function runBatchUpload(job,token,account,adapter,initial,uploadKey,attemp
   const files=allowedLocalPaths(job.localPaths);
   const localItems=[];
   for(const file of files){
-    localItems.push({file,name:path.basename(file),isDirectory:fs.statSync(file).isDirectory(),size:await calculateSize(file)});
+    localItems.push({file,name:localName(path.basename(file)),isDirectory:fs.statSync(file).isDirectory(),size:await calculateSize(file)});
     assertTaskActive(token);
   }
   if(new Set(localItems.map(item=>item.name)).size!==localItems.length)throw new Error('批次内存在同名项目，请先调整本地名称');
@@ -466,7 +475,7 @@ async function runBatchUpload(job,token,account,adapter,initial,uploadKey,attemp
   }else{
     if(attempt?.submitted)throw new Error('上次批次目录尚未确认，暂不重复创建');
     checkCapacity(getAccount(account.id),expectedSize);
-    const existing=initial.entries.find(e=>e.name===job.options.batchFolderName);
+    const existing=initial.entries.find(e=>localName(e.name)===localName(job.options.batchFolderName));
     if(existing&&(job.options.conflictPolicy||'stop')==='stop')throw new Error('目标目录已有同名批次文件夹，请修改批次名称或另选目录');
     batchDirEntry=assertEntry(await adapter.createFolder(job.target,job.options.batchFolderName),account);
     if(!batchDirEntry.isDirectory||initial.entries.some(e=>String(e.id)===batchDirEntry.id))throw new Error('批次目录未创建为独立新文件夹，请在官网确认后重试');
@@ -487,12 +496,12 @@ async function runBatchUpload(job,token,account,adapter,initial,uploadKey,attemp
       ? entries.find(e=>String(e.id)===item.remoteEntry.id&&e.isDirectory===item.isDirectory&&(item.isDirectory||e.size===item.size))
       : item.submitted
         ? uploadedEntry(entries,item.name,item.isDirectory,item.size,new Set(item.beforeIds||[]),observedIds(context,item.since||checkpoint.since),job.options.conflictPolicy||'stop')
-        : entries.find(e=>e.name===item.name&&e.isDirectory===item.isDirectory&&(item.isDirectory||e.size===item.size));
+        : entries.find(e=>localName(e.name)===item.name&&e.isDirectory===item.isDirectory&&(item.isDirectory||e.size===item.size));
     let entry=findEntry(initialBatch.entries);
     let confirmed=!!entry&&(!item.isDirectory||await confirmFolder(adapter,entry,item.file,token));
     assertTaskActive(token);
     if(!confirmed&&!item.submitted){
-      if(initialBatch.entries.some(e=>e.name===item.name))throw new Error('批次目录已有同名但内容未确认的项目，请在官网检查后重试');
+      if(initialBatch.entries.some(e=>localName(e.name)===item.name))throw new Error('批次目录已有同名但内容未确认的项目，请在官网检查后重试');
       item.beforeIds=initialBatch.entries.map(e=>String(e.id));item.since=Date.now();
       store.setSetting(uploadKey,checkpoint);
       const markSubmitted=async()=>{
@@ -553,7 +562,7 @@ async function runUpload(job,token,relay) {
   if(!relay&&job.options.batchFolderName)return runBatchUpload(job,token,account,adapter,initial,uploadKey,attempt);
   const conflictPolicy=job.options.conflictPolicy||'stop';
   const context=host.getContext(account.id);
-  const baseName=path.basename(file);
+  const baseName=localName(path.basename(file));
   if(attempt?.submitted){
     const priorIds=new Set(attempt.beforeIds);
     const found=uploadedEntry(initial.entries,baseName,attempt.isDirectory,attempt.size,priorIds,observedIds(context,attempt.since||0),conflictPolicy);
@@ -567,7 +576,7 @@ async function runUpload(job,token,relay) {
   const oldIds=new Set(initial.entries.map(e=>String(e.id)));
   const isDirectory=fs.statSync(file).isDirectory();const expectedSize=await calculateSize(file);
   assertTaskActive(token);
-  const existing=initial.entries.find(e=>e.name===baseName);
+  const existing=initial.entries.find(e=>localName(e.name)===baseName);
   if(existing&&conflictPolicy==='stop')throw new Error('目标目录已有同名项目。请在网盘网页明确处理重名或另选目录，避免误覆盖');
   if(existing&&conflictPolicy==='skip'){
     if(existing.isDirectory!==isDirectory)throw new Error('目标目录已有同名但类型不同的项目，无法自动跳过');
@@ -643,7 +652,9 @@ async function confirmFolder(adapter,entry,localPath,token) {
   for(const child of children){
     assertTaskActive(token);
     const p=path.join(localPath,child.name);
-    let match=remote.entries.find(e=>e.name===child.name&&e.isDirectory===child.isDirectory());
+    const matches=remote.entries.filter(e=>localName(e.name)===localName(child.name)&&e.isDirectory===child.isDirectory());
+    if(matches.length>1)return false;
+    let match=matches[0];
     if(!match&&child.isDirectory()&&!await containsAnyFiles(p)){assertTaskActive(token);match=await adapter.createFolder({id:entry.id,path:entry.path,name:entry.name},child.name);assertTaskActive(token);await createEmptyChildren(adapter,match,p,token);}
     if(!match)return false;
     if(child.isDirectory()){if(!await confirmFolder(adapter,match,p,token))return false;}
@@ -964,7 +975,7 @@ const actions={
   },
   async moveEntries({accountId,entries,target}={}){const account=getAccount(accountId),checked=assertEntries(entries,account),directory=assertDirectory(target);requireFeature(account,'move');return (await getAdapter(accountId)).move(checked,directory);},
   async deleteEntries({accountId,entries}={}){const account=getAccount(accountId),checked=assertEntries(entries,account);requireFeature(account,'remove');return (await getAdapter(accountId)).remove(checked);},
-  async selectLocalFiles(kind){const result=await dialog.showOpenDialog(window,{title:kind==='folder'?'选择上传文件夹':'选择上传文件',properties:kind==='folder'?['openDirectory']:['openFile','multiSelections'],defaultPath:root,dontAddToRecent:true});if(result.canceled)return[];return Promise.all(result.filePaths.map(async p=>{fileGrants.add(path.resolve(p));return {paths:[p],name:path.basename(p),size:await calculateSize(p)};}));},
+  async selectLocalFiles(kind){const result=await dialog.showOpenDialog(window,{title:kind==='folder'?'选择上传文件夹':'选择上传文件',properties:kind==='folder'?['openDirectory']:['openFile','multiSelections'],...(process.platform==='darwin'?{}:{defaultPath:root,dontAddToRecent:true})});if(result.canceled)return[];return Promise.all(result.filePaths.map(async p=>{fileGrants.add(path.resolve(p));return {paths:[p],name:path.basename(p),size:await calculateSize(p)};}));},
   async startUpload(input){
     const {accountId,target,options,paths}=input;
     const result=await actions.startMultiUpload({targets:[{accountId,target,options}],paths});
@@ -1168,6 +1179,19 @@ function shutdown(event){
   return shutdownTask;
 }
 async function createWindow(){
+  if (process.platform === 'darwin') {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { role: 'appMenu' },
+      { label: '文件', submenu: [
+        { label: '打开导出文件夹', click: () => shell.openPath(paths.exports) },
+        { label: '打开数据文件夹', click: () => shell.openPath(root) },
+        { type: 'separator' }, { role: 'close' },
+      ] },
+      { role: 'editMenu' },
+      { label: '显示', submenu: [{ role: 'togglefullscreen' }] },
+      { role: 'windowMenu' },
+    ]));
+  }
   await relayCache.cleanStartup().catch(()=>log('relay cleanup pending'));
   store=await createStore({dbPath:path.join(paths.data,'panel.sqlite')});
   importSiteAccounts(store,paths.profiles);
@@ -1209,7 +1233,7 @@ async function createWindow(){
   ipcMain.on('panel:grant-drop',(event,values)=>{try{trusted(event);if(!Array.isArray(values))throw new Error('Invalid drop');const allowed=values.filter(p=>typeof p==='string'&&path.isAbsolute(p)&&fs.existsSync(p));for(const p of allowed)fileGrants.add(path.resolve(p));event.returnValue=allowed;}catch{event.returnValue=[];}});
   const project = 'https://github.com/tswawa/PanNest';
   window.webContents.setWindowOpenHandler(({url})=>{
-    if(url===project || url===`${project}/releases/latest` || url===`${project}/issues`){
+    if(url===project || url===`${project}/releases/latest` || url===`${project}/issues` || url==='https://support.apple.com/zh-cn/102445'){
       void shell.openExternal(url).catch(()=>log('unable to open project link'));
     }
     return {action:'deny'};

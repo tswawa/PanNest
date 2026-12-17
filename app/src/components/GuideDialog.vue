@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue'
 import { marked, Renderer } from 'marked'
 import WorkbenchDialog from './WorkbenchDialog.vue'
-import readme from '../../../README.md?raw'
+declare const __PANNEST_MANUAL__: string
 
 defineEmits<{ close: [] }>()
 
@@ -19,7 +19,7 @@ renderer.image = ({ href, text }) => {
   return `<button type="button" class="guide-image" title="放大图片"><img src="${src}" alt="${text}"></button>`
 }
 // The desktop guide uses its own local title and navigation instead of GitHub badges.
-const body = readme.replace(/^<div align="center">[\s\S]*?<\/div>/, '')
+const body = __PANNEST_MANUAL__.replace(/^<div align="center">[\s\S]*?<\/div>/, '')
 const html = marked.parse(body, { renderer, async: false })
 const article = ref<HTMLElement>()
 const sections = ref<HTMLElement[]>([])

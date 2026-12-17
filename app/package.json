@@ -1,6 +1,8 @@
 {
   "name": "pannest",
-  "version": "0.3.6",
+  "version": "0.3.7",
+  "license": "MIT",
+  "author": "tswawa",
   "homepage": "https://github.com/tswawa/PanNest",
   "private": true,
   "type": "module",
@@ -22,6 +24,7 @@
     "vue": "3.5.46"
   },
   "devDependencies": {
+    "@electron/asar": "3.4.1",
     "@vitejs/plugin-vue": "latest",
     "electron": "45.5.0",
     "electron-builder": "latest",
@@ -44,28 +47,32 @@
       "electron/**/*",
       "package.json"
     ],
-    "extraFiles": [
-      {
-        "from": "../README.md",
-        "to": "README.md"
-      },
-      {
-        "from": "public/pannest.png",
-        "to": "app/public/pannest.png"
-      },
-      {
-        "from": "../docs/screenshots",
-        "to": "docs/screenshots",
-        "filter": ["files.png", "accounts.png", "transfer.png", "tasks.png", "library.png"]
-      }
-    ],
-    "asarUnpack": [
-      "node_modules/sql.js/dist/sql-wasm.wasm"
-    ],
     "win": {
       "target": "dir",
       "icon": "build/pannest.ico",
-      "signExecutable": false
-    }
+      "signExecutable": false,
+      "extraFiles": [
+        { "from": "../LICENSE", "to": "LICENSE" },
+        { "from": "dist/README.md", "to": "README.md" },
+        { "from": "public/pannest.png", "to": "app/public/pannest.png" },
+        {
+          "from": "../docs/screenshots",
+          "to": "docs/screenshots",
+          "filter": ["files.png", "accounts.png", "transfer.png", "tasks.png", "library.png"]
+        }
+      ]
+    },
+    "mac": {
+      "target": "dir",
+      "icon": "public/pannest.png",
+      "category": "public.app-category.productivity",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "notarize": false,
+      "extraResources": [{ "from": "../LICENSE", "to": "LICENSE" }]
+    },
+    "asarUnpack": [
+      "node_modules/sql.js/dist/sql-wasm.wasm"
+    ]
   }
 }

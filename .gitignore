@@ -22,6 +22,10 @@ coverage/
 *.key
 *.zip
 *.exe
+*.dmg
+*.app/
+*.p12
+*.mobileprovision
 *.tsbuildinfo
 .vscode/
 .idea/

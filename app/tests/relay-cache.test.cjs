@@ -34,9 +34,15 @@ test('nested files and empty folders stay within one staging root',async t=>{
 });
 test('untrusted remote names, duplicates, and ambiguous folders fail before disk writes',async t=>{
   const {node}=setup(t);
-  for(const name of ['..','.', '../escape.txt', 'C:stream', 'x\x5cevil','..\x5cescape.txt', 'CON.txt', 'file.','name ','aux','NUL'])assert.throws(()=>manifest([{...node,name}]),/文件名/,name);
+  for(const name of ['..','.', '../escape.txt', 'C:stream', 'x\x5cevil','..\x5cescape.txt', 'CON.txt', 'file.','name ','aux','NUL'])assert.throws(()=>manifest([{...node,name}], 'win32'),/文件名/,name);
   assert.throws(()=>manifest([node,{...node,id:'abc',name:'实测.TXT'}]),/同名/);
   assert.throws(()=>manifest([{...node,isDirectory:true}]),/结构/);
+});
+test('macOS staging keeps Finder names but refuses traversal and normalized collisions', t=>{
+  const {node}=setup(t);
+  for(const name of ['CON.txt','A?B.txt','摄影 · 夏季.txt'])assert.equal(manifest([{...node,name}], 'darwin').entries[0].name,name);
+  for(const name of ['.','..','/abs.txt','../test.txt','..\\test.txt','x\0y'])assert.throws(()=>manifest([{...node,name}],'darwin'),/文件名/);
+  assert.throws(()=>manifest([{...node,name:'Café.txt'},{...node,id:'other',name:'Cafe\u0301.txt'}],'darwin'),/同名/);
 });
 test('failed fetch, partial bytes, oversized data, a login page, and failed upload all destroy staged data',async t=>{
   const {run,root,node}=setup(t);

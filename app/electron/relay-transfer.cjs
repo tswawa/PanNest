@@ -2,6 +2,7 @@
 
 const path = require('node:path');
 const { transferKey } = require('./share-link-parser.cjs');
+const { localName } = require('./desktop-platform.cjs');
 
 function ownedSource(store, input) {
   const ref=input.relay;
@@ -64,9 +65,9 @@ async function relayTransfer(job,token,input,ops){
     async function visit(nodes,target,prefix=''){
       const listing=await dest.list(target);active(token);
       if(!listing.complete)throw Error('目标目录未读取完整，请刷新后重试');
-      const files=new Map(listing.entries.map(entry=>[entry.name.toLowerCase(),entry]));
+      const files=new Map(listing.entries.map(entry=>[localName(entry.name).toLowerCase(),entry]));
       for(const node of nodes){
-        const previous=done.get(prefix+node.name),file=files.get(node.name.toLowerCase());
+        const previous=done.get(prefix+node.name),file=files.get(localName(node.name).toLowerCase());
         if(previous){
           if(!file||file.id!==previous.id||file.isDirectory!==node.isDirectory||(!file.isDirectory&&file.size!==node.size))throw Error('上次上传的目标文件已变化，请核对后重新转存');
         }else if(file)throw Error(`目标目录已存在「${node.name}」，请改选目录`);
@@ -93,7 +94,7 @@ async function relayTransfer(job,token,input,ops){
             }});
           }
           active(token);entry=verifyEntry(entry,to);
-          if(entry.isDirectory!==node.isDirectory||entry.name!==node.name||(!entry.isDirectory&&entry.size!==node.size))throw Error('目标网盘返回的文件与来源不一致，请核对目标目录');
+          if(entry.isDirectory!==node.isDirectory||localName(entry.name)!==localName(node.name)||(!entry.isDirectory&&entry.size!==node.size))throw Error('目标网盘返回的文件与来源不一致，请核对目标目录');
           done.set(relative,entry);record('relay');
         }
         if(node.isDirectory)await visit(node.children,{id:entry.id,name:entry.name,path:entry.path},relative+'/');

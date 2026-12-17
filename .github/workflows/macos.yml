@@ -1,0 +1,60 @@
+name: Build macOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [build/macos]
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: macOS ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install native dependencies
+        run: |
+          test "$(node -p 'process.arch')" = '${{ matrix.arch }}'
+          npm --prefix app ci --no-audit --no-fund
+          node app/node_modules/electron/install.js
+      - name: Verify desktop, upload, queue and provider behavior
+        run: |
+          node --test --test-concurrency=3 --test-reporter=spec app/tests/{desktop-platform,native-txt,tasks,relay-cache,store,unified-accounts,web-host,account-monitor,share-monitor,share-link-parser,share-format,integration-regression,baidu,quark,uc,xunlei,mobile,*-download}.test.cjs
+      - name: Package native disk image
+        run: npm --prefix app run package
+      - name: Verify read-only installation and first launch
+        run: |
+          set -eu
+          mount="$RUNNER_TEMP/PanNest-image"
+          mkdir -p "$mount"
+          hdiutil attach release/*-mac-${{ matrix.arch }}.dmg -readonly -nobrowse -mountpoint "$mount"
+          trap 'hdiutil detach "$mount"' EXIT
+          codesign --verify --deep --strict "$mount/PanNest.app"
+          node app/scripts/verify-mac.cjs "$mount/PanNest.app"
+          (cd release && shasum -a 256 -c *-mac-${{ matrix.arch }}.dmg.sha256)
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: PanNest-mac-${{ matrix.arch }}
+          path: |
+            release/PanNest-*-mac-${{ matrix.arch }}.dmg
+            release/PanNest-*-mac-${{ matrix.arch }}.dmg.sha256
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 5
