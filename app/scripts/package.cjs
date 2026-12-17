@@ -27,7 +27,7 @@ try {
     const app = path.join(source, `${build.productName}.app`);
     verifyApp(app, 'darwin');
     run('codesign', ['--verify', '--deep', '--strict', app]);
-    run('lipo', ['-verify_arch', process.arch === 'arm64' ? 'arm64' : 'x86_64', path.join(app, 'Contents/MacOS/PanNest')]);
+    run('lipo', [path.join(app, 'Contents/MacOS/PanNest'), '-verify_arch', process.arch === 'arm64' ? 'arm64' : 'x86_64']);
     fs.symlinkSync('/Applications', path.join(source, 'Applications'));
     const name = `${build.productName}-${version}-mac-${process.arch}.dmg`;
     const image = path.join(staging, name);

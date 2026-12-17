@@ -49,6 +49,11 @@ jobs:
           codesign --verify --deep --strict "$mount/PanNest.app"
           node app/scripts/verify-mac.cjs "$mount/PanNest.app"
           (cd release && shasum -a 256 -c *-mac-${{ matrix.arch }}.dmg.sha256)
+      - name: Check Command selection, TXT import and transfer controls
+        run: >-
+          node --test --test-reporter=spec
+          --test-name-pattern='Command click|book opens|all five first-start|mixed cross TXT imports|job stop all|job provider and batch intersection|single cards keep direct copy'
+          app/tests/{native-files-ui,batch-transfer-ui,compact-views-ui}.test.cjs
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: PanNest-mac-${{ matrix.arch }}

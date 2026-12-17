@@ -336,6 +336,21 @@ test('native files start at provider root and sidebar account selection never op
   assert.deepEqual(calls.list.at(-1).directory, { id: '0', path: '/', name: '/' });
 });
 
+test('Command click selects folders and Command Shift extends the selection without opening them', async () => {
+  await enterNative('项目','/项目');
+  await enterNative('归档','/项目/归档');
+  const folder = page.locator('.file-name[title="旧子目录"]');
+  const txt = page.locator('.file-name[title="待移动.txt"]');
+  await folder.click({ modifiers: ['Meta'] });
+  await expect(page.getByRole('checkbox', { name: '选择 旧子目录' })).toBeChecked();
+  await txt.click({ modifiers: ['Meta','Shift'] });
+  await expect(page.locator('tr[aria-selected="true"]')).toHaveCount(2);
+  await folder.click({ modifiers: ['Meta'] });
+  await expect(page.getByRole('checkbox', { name: '选择 旧子目录' })).not.toBeChecked();
+  await expect(page.getByRole('checkbox', { name: '选择 待移动.txt' })).toBeChecked();
+  await nativeDirectory('/项目/归档');
+});
+
 test('book opens the offline README with local screenshots, navigation and zoom, then restores the current folder', async () => {
   await enterNative('项目', '/项目');
   const book = page.locator('.top-bar').getByRole('button', { name: '使用说明' });
